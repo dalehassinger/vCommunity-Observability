@@ -7,7 +7,7 @@ An open-source framework that collects data from **vCenter** and **VCF Operation
 
 - **Custom dashboards** served by the app itself, styled after VCF Operations (Clarity look, light and dark theme). No Grafana and no CDN, so it works at dark sites.
 - **REST endpoints for VCF Operations Management Pack Builder**, so MP Builder can pull the data back into VCF Operations.
-- **vCommunity Ask**, a second container with a chat prompt in the same look, answered by your local **Ollama** or **LM Studio** (either or both, switched on and off in Settings) only from knowledge sources you choose (for example a GitHub repository of markdown files). See [vCommunity Ask](#vcommunity-ask-local-ai-chat).
+- **vCommunity Ask**, a second container with a chat prompt in the same look, answered by your local **Ollama**, **LM Studio** or **llama.cpp** (any of them, switched on and off in Settings) only from knowledge sources you choose (for example a GitHub repository of markdown files). See [vCommunity Ask](#vcommunity-ask-local-ai-chat).
 
 The core stays small. Every feature is an **add-on module** that can be written in **Python or PowerShell**, switched on or off, and patched on its own.
 
@@ -29,6 +29,7 @@ The core stays small. Every feature is an **add-on module** that can be written 
 - [draw.io editor (fourth container)](#drawio-editor-fourth-container)
 - [Configuration reference](#configuration-reference)
 - [Docker image and runtime](#docker-image-and-runtime)
+- [Tekton pipeline (build and test on Kubernetes)](#tekton-pipeline-build-and-test-on-kubernetes)
 - [Using it from MP Builder](#using-it-from-mp-builder)
 - [Core API](#core-api)
 - [Writing a module](#writing-a-module)
@@ -540,7 +541,7 @@ vCenter: VAMI (`https://<vcenter>:5480`) → **Syslog** → **Configure**. `tcp:
 
 ## vCommunity Ask (local AI chat)
 
-A second container, `vco-ask`, gives you a chat prompt in the same VCF Operations look (same header, left sidebar and light/dark theme). You ask questions and it answers **only from knowledge sources you point it at**: the markdown files of a GitHub repository, the posts of a web site or blog (optionally only a date range), or spreadsheets such as RVTools or the dashboards' DBH Insights export. For spreadsheets it can also answer counting and totals questions ("how many VMs are powered on per cluster?") with a read-only SQL query that it shows you. Your local **Ollama** or **LM Studio** writes the answers, so nothing leaves your machine. Each can be turned on or off on the Settings page, and both can be on at once; see [LM Studio](#lm-studio).
+A second container, `vco-ask`, gives you a chat prompt in the same VCF Operations look (same header, left sidebar and light/dark theme). You ask questions and it answers **only from knowledge sources you point it at**: the markdown files of a GitHub repository, the posts of a web site or blog (optionally only a date range), or spreadsheets such as RVTools or the dashboards' DBH Insights export. For spreadsheets it can also answer counting and totals questions ("how many VMs are powered on per cluster?") with a read-only SQL query that it shows you. Your local **Ollama**, **LM Studio** or **llama.cpp** writes the answers, so nothing leaves your machine. Each can be turned on or off on the Settings page, and all three can be on at once; see [LM Studio](#lm-studio) and [llama.cpp](#llamacpp).
 
 ![vCommunity Ask chat](docs/screenshots/ask-chat.png)
 
@@ -654,7 +655,9 @@ One card per source with a status ring (green OK, blue syncing, red error, amber
 | Ollama URL | `http://host.docker.internal:11434` | Shown while Ollama is on. **Test connection** shows the Ollama version and fills the model lists |
 | LM Studio | off | **Use LM Studio models.** See [LM Studio](#lm-studio). Ollama and LM Studio can't both be off, and the chat and embedding models must belong to a provider that is on (the save says which one to change) |
 | LM Studio URL | `http://127.0.0.1:1234` | Shown while LM Studio is on. The address LM Studio's Developer tab shows; inside the container `127.0.0.1` / `localhost` are sent to `host.docker.internal`. **Test connection** checks it and adds its models to the lists |
-| Chat model | `qwen3.8:27b-mlx` | Chat models of the providers that are on, in an **Ollama** and an **LM Studio** group. LM Studio models are saved as `lmstudio:<model id>` |
+| llama.cpp | off | **Use llama.cpp models** (`llama-server`). See [llama.cpp](#llamacpp). At least one of Ollama, LM Studio and llama.cpp must be on |
+| llama.cpp URL | `http://127.0.0.1:9931` | Shown while llama.cpp is on. The address `llama-server` listens on (start it with `--host 0.0.0.0`). **Test connection** checks it and adds its models to the lists |
+| Chat model | `qwen3.8:27b-mlx` | Chat models of the providers that are on, in an **Ollama**, an **LM Studio** and a **llama.cpp** group. LM Studio models are saved as `lmstudio:<model id>`, llama.cpp ones as `llamacpp:<model id>` |
 | Embedding model | `nomic-embed-text` | Embedding models of the providers that are on. **Changing it clears the index and re-embeds every source** (vectors from two models can't be compared), also when you move from Ollama's to LM Studio's copy of the same model |
 | Show model thinking | off | Sends `think: true` to Ollama. LM Studio has no such switch: its reasoning (the `reasoning_content` field or a `<think>` block) is shown when this is on and dropped when it is off |
 | Keep model loaded | `10m` | Ollama `keep_alive`; LM Studio gets it as the request's idle `ttl` in seconds (`0` leaves LM Studio's own setting) |
@@ -1208,6 +1211,39 @@ Ask can use [LM Studio](https://lmstudio.ai)'s models next to Ollama's, or inste
 
 Tested with a stand-in LM Studio server (`ask/scripts/fake_lmstudio.py`, `ask/tests/test_llm.py`), not with LM Studio itself.
 
+### llama.cpp
+
+Ask can also use [llama.cpp](https://github.com/ggml-org/llama.cpp)'s own server, `llama-server`, as a third provider next to Ollama and LM Studio, so the same questions can be answered by each one and compared. It is turned on or off on the Settings page (**llama.cpp**, off by default); at least one of the three must stay on.
+
+**Set up llama.cpp** (once): start `llama-server` so the container can reach it, for example on port 9931:
+
+```bash
+llama-server -m ~/models/gemma-4-31b-it-Q4_K_M.gguf --host 0.0.0.0 --port 9931 --jinja -c 32768
+```
+
+- `--host 0.0.0.0` is needed: the container reaches your Mac through the Rancher / Docker VM, which `llama-server` refuses while it listens on `127.0.0.1` only (its default).
+- `--jinja` lets the model call tools (MCP tools, web search). Without it a tool call fails.
+- `-c` is the context length. **Model context** on the Settings page is not sent (it is Ollama's `num_ctx`).
+- For an embedding model, run a second `llama-server` with `--embeddings` (for example `nomic-embed-text-v1.5.Q8_0.gguf` on another port). One server serves one model, so the chat and embedding models can't both come from one plain `llama-server`; keep the embedding model on Ollama or LM Studio, or put [llama-swap](https://github.com/mostlygeek/llama-swap) (which serves many models on one port) in front.
+
+Then on Ask's Settings page turn on **llama.cpp**, keep the URL `http://127.0.0.1:9931` (inside the container `127.0.0.1` and `localhost` are sent to `host.docker.internal`, like LM Studio's), press **Test connection**, pick a `llama.cpp` chat model and **Save**.
+
+How it works:
+
+- Models are listed from `GET /v1/models` and named `llamacpp:<model id>`, for example `llamacpp:gemma-4-31b-it-Q4_K_M.gguf`. Menus show them without the prefix in a **llama.cpp** group (model menu, Settings, saved prompts, scheduled prompts, Answer quality test). The size in billions of parameters comes from the server's `meta`, the context from `GET /props` (`n_ctx`), the version shown by Test connection is its `build_info`. A model with *embed* in its name is an embedding model.
+- Answers, tool calls, thinking and the stats line use the same OpenAI-compatible `POST /v1/chat/completions` code as LM Studio (streamed, turned into Ollama-shaped pieces); embeddings use `POST /v1/embeddings`. **Keep model loaded** is not sent: `llama-server` keeps its model loaded until you stop it.
+- `ASK_LLAMACPP_API_KEY` in `.env` is sent as a Bearer token, for a server started with `--api-key`.
+- **The Llama app** (llama.cpp's Mac app, a `llama-server` in router mode with many models) works too, also while it listens on `127.0.0.1` only: its models are listed with each one's own context (`--ctx-size` of its preset), size and quantization, and it loads a model on its first question. `llama-server` refuses a request addressed to another host name (*Cross-origin request not allowed (see --cors-origins)*, 403), so when Ask sends `127.0.0.1` / `localhost` to `host.docker.internal` it keeps `Host: localhost:<port>` on the request. Pick models whose context is 16k or more in the app (4k cuts off Ask's sources).
+- **Errors** are plain, for example *Cannot reach llama.cpp at http://host.docker.internal:9931 ... (llama-server must listen on the network, not only on localhost: start it with --host 0.0.0.0)*.
+- **Performance page:** a **llama.cpp** KPI card, a **llama.cpp CPU** line on the host CPU chart and a **llama.cpp** line on the host memory chart, its models (context and maximum context) in the **Models** card, and **llama.cpp processes** in the host table. The CPU and process memory come from the host agent **v0.6.0** or later, which counts `llama-server`, `llama-swap` and `llamafile` processes (not the llama.cpp engine LM Studio starts from `~/.lmstudio/`, which stays LM Studio's). Run `ask/agent/Install-AskAgent.ps1` (or `install.sh`) again once to update the agent.
+
+**Comparing Ollama, LM Studio and llama.cpp.** Load the same model (same size and quantization) in each, then:
+
+1. Settings > **Answer quality test**: run your saved prompts once per provider with **Answer with** set to that provider's model (the saved chat model is not changed), and use **Compare with** on the run page to see speed (tokens per second, seconds per answer) and the answers side by side; a **Judge with** model can score them.
+2. Or switch the model from the model menu under the question box and ask the same question; the stats line under each answer shows tokens per second, and the **Performance** page shows CPU, memory and answer speed for each provider.
+
+Tested with a stand-in `llama-server` (`ask/scripts/fake_llamacpp.py`, `ask/tests/test_llamacpp.py`), not with llama.cpp itself.
+
 ### Performance page and host agent
 
 **Performance** (top-right toolbar, always shown) shows how both containers (Ask and vCommunity Observability), Ollama and the machine that runs Ollama are doing. It is the one Performance dashboard: the **Performance** button in the Observability toolbar opens this same page (see [Performance](#performance)). Ask takes a sample every 10 seconds and keeps 24 hours of them in `ask.db` (table `perf_samples`, about 5 MB); the page refreshes every 10 seconds and offers 1 h, 6 h and 24 h.
@@ -1539,12 +1575,14 @@ Settings → **Monthly web budget (US$)** (`ASK_WEB_BUDGET`, default 0 = no budg
 | `ASK_OLLAMA_URL`, `ASK_CHAT_MODEL`, `ASK_EMBED_MODEL` | Override the yaml defaults (the Settings page still wins) |
 | `ASK_OLLAMA_ENABLED`, `ASK_LMSTUDIO_ENABLED`, `ASK_LMSTUDIO_URL` | Ollama on (default 1), [LM Studio](#lm-studio) on (default 0) and its URL (default `http://127.0.0.1:1234`); the Settings page wins |
 | `ASK_LMSTUDIO_API_KEY` | Bearer token for an LM Studio server that requires one |
+| `ASK_LLAMACPP_ENABLED`, `ASK_LLAMACPP_URL` | [llama.cpp](#llamacpp) on (default 0) and its URL (default `http://127.0.0.1:9931`); the Settings page wins |
+| `ASK_LLAMACPP_API_KEY` | Bearer token for a `llama-server` started with `--api-key` |
 | `ASK_DRAWIO_LIBS` | Folder of your draw.io shape libraries (default `/app/drawio-libs`; compose mounts `./drawio-libs` there read-only) |
 | `ASK_DRAWIO_OPEN` | Which link answers give for a draw.io diagram: `editor` (default, `ASK_DRAWIO_URL`) or `desktop` (a `.drawio` file opened in draw.io Desktop through the host agent). The tool card always has both. MCP tools page wins |
 | `ASK_DRAWIO_TIDY` | `1` (default) lays out diagrams that use your shape library on a clean grid and sizes containers to fit; `0` keeps the model's coordinates |
 | `ASK_DRAWIO_URL` | Local draw.io editor that **Open in draw.io** links point to instead of app.diagrams.net (the address your browser opens). Compose sets `http://localhost:8082` (the `drawio` container); empty keeps the public editor. The MCP tools page (**draw.io editor**) wins |
 | `ASK_MCP_HTTP_SERVERS` | MCP servers Ask reaches over HTTP, `name = url` per line or comma-separated; compose sets `drawio=http://drawio-mcp:3001/mcp`. The MCP tools page wins. See [MCP servers over HTTP (draw.io)](#mcp-servers-over-http-drawio) |
-| `ASK_HOST_ALIAS` | Inside the container, Ollama and LM Studio URLs naming `127.0.0.1` / `localhost` go to this host instead (default `host.docker.internal`; `host.lima.internal` with containerd; `off` keeps them as typed) |
+| `ASK_HOST_ALIAS` | Inside the container, Ollama, LM Studio and llama.cpp URLs naming `127.0.0.1` / `localhost` go to this host instead (default `host.docker.internal`; `host.lima.internal` with containerd; `off` keeps them as typed) |
 | `ASK_OBSERVABILITY_URL` | Sidebar link to the dashboards |
 | `ASK_CONFIG`, `ASK_DATA_DIR`, `ASK_SHARED_DIR` | Config file, data folder, folder holding the shared `app.css` (set in the image) |
 | `ASK_GITHUB_TOKEN` (any name) | Read-only token for a private repository; put the variable's **name** in the source's "Token env var" |
@@ -1823,6 +1861,96 @@ docker compose build --no-cache              # full rebuild (not needed after ch
 docker compose down                          # stop (data, exports and settings stay on disk)
 ```
 
+## Tekton pipeline (build and test on Kubernetes)
+
+`tekton/` holds a [Tekton](https://tekton.dev) pipeline that builds both images and tests them inside the images, on the Kubernetes that Rancher Desktop runs (k3s) with the **dockerd (moby)** container engine. k3s, `docker compose` and the pipeline then share one image store: the images are built by the Mac's Docker engine, the test pods run them straight from there, and `docker compose up -d --no-build` starts them afterwards. Nothing is pushed to a registry, and the pipeline itself pulls nothing from the internet.
+
+```
+check-source --+--> build-core --> test-core --+
+               |                               +--> summary (always runs)
+               +--> build-ask  --> test-ask ---+
+```
+
+| Task (file in `tekton/tasks/`) | What it does | Runs in |
+| --- | --- | --- |
+| `check-source` (`vco-check-source.yaml`) | Checks the repository folder is mounted, the Docker engine answers, and says whether the base image (`python:3.13-slim`) is local | `docker:27.5.1-cli` |
+| `build-core` (`vco-docker-build.yaml`) | `docker build --target core-pwsh` (or `core`) with `PYTHON_IMAGE`, `PWSH_VERSION` and `DOTNET_EnableHWIntrinsic`, tagged `vcommunity-observability:core-pwsh-0.1.0` like `docker-compose.yml` | `docker:27.5.1-cli` |
+| `build-ask` (`vco-docker-build.yaml`) | `docker build -f ask/Dockerfile` with `PYTHON_IMAGE` and `OCR_LANGS`, tagged `vcommunity-ask:0.1.0`. Runs at the same time as `build-core` | `docker:27.5.1-cli` |
+| `test-core` (`vco-test-core.yaml`) | `scripts/smoke_test.py` (every module with sample data, every endpoint and page, exports, Settings, the Logs syslog listener, then the unit tests in `tests/`) | The dashboards image just built |
+| `test-ask` (`vco-test-ask.yaml`) | `python -m unittest discover -s tests -v` in `ask/` (all of `ask/tests`, no Ollama needed) | The Ask image just built |
+| `summary` (`vco-summary.yaml`) | Prints each task's result (`None` = skipped) and the images with their IDs and sizes, even when something failed | `docker:27.5.1-cli` |
+
+The test tasks run the tests from the mounted repository (read-only) with the image's own Python, packages, PowerShell, git and Tesseract: the dashboards image has no `scripts/` or `tests/`, and some Ask tests also check the Mac host agent in `ask/agent`, which is not in the Ask image. The smoke test's HTTP test client (`httpx` and `httpcore`, pinned with hashes in `tekton/requirements-test.txt`) is installed into `/tmp` in the test pod from `vendor/test-wheels/`; the images are not changed.
+
+### Set it up on Rancher Desktop
+
+1. Rancher Desktop **Preferences → Container Engine**: **dockerd (moby)**. **Preferences → Kubernetes**: turn on **Enable Kubernetes**. The `rancher-desktop` context and `kubectl` (in `~/.rd/bin`) come with it.
+2. Install Tekton Pipelines once (it runs in the `tekton-pipelines` namespace):
+   ```powershell
+   kubectl --context rancher-desktop apply -f https://infra.tekton.dev/tekton-releases/pipeline/latest/release.yaml
+   # or save it first for later / offline use, then let the script apply it:
+   Invoke-WebRequest https://infra.tekton.dev/tekton-releases/pipeline/latest/release.yaml -OutFile dist/tekton-release.yaml
+   ./tekton/Start-VcoPipeline.ps1 -InstallTekton ./dist/tekton-release.yaml
+   ```
+3. Optional: the Tekton CLI for live logs (`brew install tektoncd-cli`, command `tkn`). Without it the script prints each task's log when that task ends.
+4. Run it from the repository root (PowerShell 7):
+   ```powershell
+   ./tekton/Start-VcoPipeline.ps1
+   ```
+   The first run builds `core-pwsh` from scratch unless the build cache already has it (as with `docker compose build`); later runs rebuild only the changed layers. When it ends green, start the new images with `docker compose up -d --no-build`. Running containers keep the old image until then.
+
+What `Start-VcoPipeline.ps1` does, every time (all steps are safe to repeat):
+
+- Checks `kubectl`, the `rancher-desktop` context and Tekton, and that `docker:27.5.1-cli` (the build steps' image) is local; it pulls it once when it isn't.
+- Sets Tekton's `feature-flags` `coschedule` to `disabled` once. On a one-node cluster the affinity assistant isn't needed, and its pod would need another image.
+- Saves the two test wheels into `vendor/test-wheels/` once (SHA256 checked against `tekton/requirements-test.txt`).
+- Applies the `vco-ci` namespace, the repository volume, the five tasks and the `vco-images` pipeline. The repository volume is a `hostPath` PersistentVolume `vco-ci-source` of your repository folder (Rancher Desktop mounts your home folder into its VM at the same path) with reclaim policy **Retain**, mounted **read-only** in every task, so the pipeline can't change your files and deleting the volume never deletes them.
+- Starts a PipelineRun with `PWSH_VERSION` and `DOTNET_HWINTRINSIC` from `.env` (as `docker-compose.yml` does), follows it and ends with exit code 1 when it failed. It keeps the newest 10 runs and deletes older ones.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `-SkipCore` / `-SkipAsk` | off | Build and test only the other image |
+| `-SkipTests` | off | Build only |
+| `-Target core` | `core-pwsh` | Python-only dashboards image (`vcommunity-observability:core-0.1.0`) |
+| `-Version` | `0.1.0` | Image version in both tags. Keep it the same as `docker-compose.yml` so Compose uses the new images |
+| `-NoCache` | off | `docker build --no-cache`. Python and apt packages are downloaded again, so it needs internet |
+| `-Pull` | off | `docker build --pull`: checks Docker Hub for a newer base image (needs internet) |
+| `-PythonImage` | `python:3.13-slim` | Base image of both Dockerfiles (`PYTHON_IMAGE` build argument) |
+| `-OcrLangs` | empty | Extra Tesseract packages for the Ask image, e.g. `"tesseract-ocr-deu tesseract-ocr-fra"` |
+| `-DockerCliImage` | `docker:27.5.1-cli` | Image for the build, check and summary steps (needs the buildx plugin, which the official image has) |
+| `-Timeout` | `2h` | Time limit for the whole run |
+| `-InstallTekton <file or URL>` | none | Applies a Tekton release first and waits for it |
+| `-SetupOnly` | off | Apply everything, start no run |
+| `-NoWait` | off | Start the run and return; follow it with `tkn pipelinerun logs <name> -n vco-ci -f` |
+| `-Remove` | off | Deletes the `vco-ci` namespace (tasks, pipeline, runs) and the volume. Your files and images stay |
+| `-RepoPath` / `-NodeRepoPath` | the folder above `tekton/` | The repository, and the same folder as the Kubernetes node sees it (Windows: `/mnt/c/...` is worked out for you) |
+| `-Context` / `-Namespace` | `rancher-desktop` / `vco-ci` | Another cluster context or namespace |
+| `-Keep` | 10 | Pipeline runs to keep |
+
+Without PowerShell, the same with `kubectl` (edit the path in `source-pv.example.yaml` first, and set `coschedule: disabled` in the `feature-flags` ConfigMap yourself):
+
+```bash
+kubectl apply -f tekton/namespace.yaml -f tekton/source-pv.example.yaml
+kubectl apply -n vco-ci -f tekton/tasks -f tekton/pipeline.yaml
+kubectl create -n vco-ci -f tekton/pipelinerun.example.yaml
+tkn pipelinerun logs -n vco-ci --last -f
+```
+
+### Air-gapped use
+
+- **The pipeline pulls nothing at run time.** Its step images are `docker:27.5.1-cli` (`imagePullPolicy: IfNotPresent`, pulled once by the script or loaded with `docker load`) and the images it just built (`imagePullPolicy: Never`). The test wheels come from `vendor/test-wheels/`. The steps use `command:` rather than `script:`, so Tekton needs no extra shell image to write scripts.
+- **The Dockerfiles still download on a build-cache miss**, exactly like `docker compose build`: Python packages from PyPI, the Ask image's apt packages, and PowerShell and PowerCLI unless `vendor/pwsh/` is filled (`scripts/Save-PwshVendor.ps1`). With a warm cache a code change rebuilds offline. The base image `python:3.13-slim` must be local; `check-source` warns when it isn't.
+- **Tekton's own images** (controller, webhook, and the `entrypoint` init container in every task pod) come from `ghcr.io` and are referenced by digest. Pulled once online, Rancher Desktop's moby keeps them with their digests, so the pipeline then runs offline on that Mac. For a separate dark-site machine, `docker save` / `docker load` does **not** keep the digests k3s asks for; mirror those images into a local registry and change the image references in `release.yaml` instead (not tested here).
+- For the dark site also copy `docker:27.5.1-cli` (`docker save docker:27.5.1-cli -o dist/docker-cli.tar`) and `vendor/test-wheels/`.
+
+### Notes
+
+- The build, check and summary pods mount the Rancher Desktop VM's `/var/run/docker.sock`, which gives them full control of the Docker engine (root on that VM). Keep the `vco-ci` namespace for your own pipelines.
+- The pipeline needs the dockerd (moby) engine. With Rancher Desktop's containerd engine the socket is missing, `check-source` fails, and k3s wouldn't see the built images anyway.
+- The two test steps run as root inside their pod (the images' own users are `vco` 10001 and `ask` 10002), so they can read the mounted repository whatever its file modes are. The mount is read-only.
+- Two runs at once build into the same tags; start one at a time.
+- Both builds run in parallel. On a small VM, give Rancher Desktop more CPUs and memory (**Preferences → Virtual Machine**) or run `-SkipCore` and `-SkipAsk` one after the other.
+
 ## Using it from MP Builder
 
 1. In MP Builder, create a source with base URL `http://<host>:8080`.
@@ -1980,6 +2108,7 @@ The core (`core/services.py`) starts every service of an available module with t
 - Secrets live in `.env`, never in `config.yaml`. A password saved on the Settings page is stored **unencrypted** in `data/_core.db`, so protect the `data` folder as you would `.env`.
 - The container runs as a non-root user. Collectors only receive the connections they list in `module.yaml`.
 - The syslog port (514) accepts messages from anyone who can reach it (syslog has no authentication). Keep it on the management network. The Logs pages are open like the dashboards; changing Logs settings and alert rules needs the API token when tokens are set. The SMTP password for alert email is stored unencrypted in `data/syslog.db`.
+- The Tekton build pods mount the Docker socket of the Rancher Desktop VM (full control of the Docker engine). Keep the `vco-ci` namespace for your own pipelines.
 - `verify_ssl: false` is the default for lab use; turn it on where vCenter has a trusted certificate.
 - **vCommunity Ask:** the chat UI has no login either (like the dashboards); changing Settings or Sources needs `ASK_API_TOKEN`, and the UI endpoints refuse requests sent from other web sites (Origin check). Answers and documents are rendered through DOMPurify. Indexed documents could contain text aimed at the model (prompt injection); in phase 1 the model has no tools, so the worst case is a wrong answer. Image serving is limited to image files inside each source's folder. Ollama itself has no authentication: with `OLLAMA_HOST=0.0.0.0` it is reachable from your network.
 
@@ -2011,6 +2140,7 @@ The core (`core/services.py`) starts every service of an available module with t
 | Ollama installer and the models (`~/.ollama/models` on macOS, `/usr/share/ollama/.ollama/models` for the Linux service, `%USERPROFILE%\.ollama\models` on Windows) | Ask's embedding and chat models |
 | Your knowledge files (a copy of the repository, or a `git bundle`) | Ask can't clone from GitHub there |
 
+- **Building at the dark site** with the [Tekton pipeline](#tekton-pipeline-build-and-test-on-kubernetes): also bring `docker:27.5.1-cli`, `vendor/test-wheels/` and `vendor/pwsh/`, and see [Air-gapped use](#air-gapped-use) for Tekton's own images.
 - **At the dark site:**
   1. Verify each tarball against its `.sha256`, then `docker load -i vco-core-pwsh-0.1.0.tar.gz` and `docker load -i vco-ask-0.1.0.tar.gz`.
   2. Follow [Getting started](#getting-started) steps 2 to 4 (config, folders, Ollama). Put the knowledge files under `./ask-knowledge`.
@@ -2021,6 +2151,10 @@ The core (`core/services.py`) starts every service of an available module with t
 
 | Symptom | Fix |
 | --- | --- |
+| Tekton `test-core` or `test-ask` never starts, the pod shows `ErrImageNeverPull` | k3s can't see the image just built. Rancher Desktop must use the **dockerd (moby)** engine (Preferences → Container Engine), and the matching `build-` task must have succeeded. The test tasks never pull from a registry on purpose |
+| Tekton `check-source` lists files as `MISSING`, or the pod fails with `hostPath type check failed` | The repository folder isn't visible inside the Rancher Desktop VM. Folders under your home folder are; for another place add it under **Preferences → Virtual Machine → Volumes**, or pass `-NodeRepoPath` with the path the VM sees |
+| Tekton `test-core` fails installing `httpx` | `vendor/test-wheels/` is empty and there is no internet. Run `./tekton/Start-VcoPipeline.ps1 -SetupOnly` once while online (it saves the two wheels), or copy them in |
+| A Tekton run stays `Pending` | `kubectl describe pod -n vco-ci <pod>`. Usually an image that isn't local yet (Tekton's `entrypoint` image on the very first run needs internet once) or, with `coschedule` not `disabled`, the affinity assistant pod |
 | `docker compose up` fails with "ports are not available ... 514" or "permission denied" | Ports below 1024 need extra rights on some runtimes. Rancher Desktop on a Mac: Preferences → Application → General → turn on **Allow Rancher Desktop to acquire administrative credentials (sudo access)**, then restart Rancher Desktop. Or set `SYSLOG_PORT=1514` in `.env` and point hosts at port 1514. Also check nothing else on the computer already uses 514 (`sudo lsof -i :514`) |
 | Nothing from hosts or scripts arrives on the Logs page (only Ask's messages) | The host port isn't reaching the container. On Rancher Desktop port 514 can be mapped without anything listening on the Mac: check `docker port vco` and `sudo lsof -nP -iUDP:514 -iTCP:514`. Set `SYSLOG_PORT=1514` in `.env`, run `docker compose up -d` (changing `.env` alone does nothing until the container is recreated), and send to port 1514. Test with TCP first (the PowerShell `Send-Syslog -Protocol tcp`): a TCP send fails with an error when nothing listens, a UDP send never does |
 | The Logs page stays empty | Log settings shows whether the listener is **running**, and messages received. Send a test: `python scripts/send_test_syslog.py --host <this-computer-ip>`. If that arrives but ESXi doesn't: check the ESXi firewall rule (`esxcli network firewall ruleset list -r syslog`), the loghost (`esxcli system syslog config get`), and that the host can reach this computer on 514. On a Mac, macOS's own firewall can block incoming UDP for the container runtime |
@@ -2081,6 +2215,8 @@ python scripts/smoke_test.py     # runs every module with sample data, checks ev
 python -m unittest discover -s tests -v   # only the unit tests in tests/ (Logs webhooks: Discord splitting and payloads; no network)
 ```
 
+Both images can also be built and tested in one go on Rancher Desktop's Kubernetes with `./tekton/Start-VcoPipeline.ps1`: the smoke test runs inside the dashboards image and `ask/tests` inside the Ask image. See [Tekton pipeline](#tekton-pipeline-build-and-test-on-kubernetes).
+
 vCommunity Ask can be tested without a GPU or model downloads, using a stand-in for Ollama (hashed bag-of-words embeddings and a canned answer that cites the sources it received):
 
 ```bash
@@ -2120,6 +2256,13 @@ modules/                built-in modules (one folder each)
 config/                 config.example.yaml
 tests/                  unit tests for the dashboards container (test_notify.py: Logs webhooks)
 scripts/                smoke_test.py, New-OfflineBundle.ps1, send_test_syslog.py (test syslog messages), Save-PwshVendor.ps1 (local PowerShell + PowerCLI copy)
+vendor/test-wheels/     test-only wheels (httpx, httpcore) for the Tekton smoke test (git-ignored except its README)
+tekton/                 Tekton pipeline that builds and tests both images on Rancher Desktop's k3s
+  pipeline.yaml         vco-images pipeline: check-source, build-core / build-ask, test-core / test-ask, summary
+  tasks/                vco-check-source, vco-docker-build, vco-test-core, vco-test-ask, vco-summary
+  Start-VcoPipeline.ps1 applies everything and starts and follows a run (PowerShell 7)
+  requirements-test.txt hashed pins of the smoke test's HTTP client
+  namespace.yaml, source-pv.example.yaml, pipelinerun.example.yaml  for kubectl users
 vendor/pwsh/            optional local PowerShell tarball and PowerCLI modules for the core-pwsh build (git-ignored except its README)
 docs/screenshots/       screenshots used in this README
 ask/                    vCommunity Ask (second container)
@@ -2180,6 +2323,8 @@ requirements.in/.txt    direct dependencies / hashed lock file
 
 | Date | Change |
 | --- | --- |
+| 2026-12-02 | **Tekton pipeline** in `tekton/` (`vco-images`): builds the dashboards and Ask images through Rancher Desktop's Docker engine (moby) on its k3s, then runs the smoke test and `ask/tests` inside the new images; no registry, and no internet pulls by the pipeline itself. `tekton/Start-VcoPipeline.ps1` applies and runs it (`.env` build settings, `-SkipCore`, `-SkipAsk`, `-SkipTests`, `-NoCache`, `-InstallTekton`, `-Remove`). Test-only `httpx` wheels in `vendor/test-wheels/` (git-ignored). Fix: the llama.cpp Host-header test failed when run inside a container. Task steps tested with Docker (not on a real k3s with Tekton). |
+| 2026-11-25 | Ask: **llama.cpp** (`llama-server`) as a third model provider next to Ollama and LM Studio, to compare them. Settings **llama.cpp** on/off, **llama.cpp URL** (default `http://127.0.0.1:9931`) and Test connection (`llamacpp_enabled`, `llamacpp_url`, `GET /ui/llamacpp`, `ASK_LLAMACPP_API_KEY`). Works with the Llama app (router mode: per-model context, size and quantization from `status.args` / `preset`, `context_length`, `memory`; `Host: localhost` kept when `127.0.0.1` goes to `host.docker.internal`, else 403). Model names `llamacpp:<id>` (`llm.LlamaCpp`, OpenAI-compatible like LM Studio, `/v1/models` meta and `/props` context, no `ttl`); llama.cpp groups in every model list. Performance page: llama.cpp KPI card, CPU and memory lines, Models card, host row (history keys `ll_mem`, `h_llama_cpu`). Host agent **0.6.0** counts `llama-server` / `llama-swap` / `llamafile` processes (`is_llamacpp`). Tests `ask/tests/test_llamacpp.py` with `ask/scripts/fake_llamacpp.py`. |
 | 2026-11-23 | Fix: the agent could not start `apple-mcp.py` from the repo under `~/Documents` (*Operation not permitted*, macOS privacy). The agent installers now copy it to `~/Library/Application Support/ask-host-agent`, and the README points `mcp.json` there. |
 | 2026-11-23 | **Apple Reminders** MCP tools: new `ask/agent/apple-mcp.py` (stdio MCP server, standard library; `reminders_lists`, `reminders_list`, `reminders_add` with duplicate skip, `reminders_complete`; osascript), run by the host agent from `~/.config/ask-host-agent/mcp.json`, so a prompt can add items to the Groceries list. Test `ask/tests/test_apple_mcp.py`. |
 | 2026-11-23 | Ask: **Apple Notes**. **Save to Apple Notes** under every answer and **Apple Notes** under a scheduled prompt's **Send to** (new column `send_notes`). New `ask/app/applenotes.py` (Markdown to note HTML, `POST /ui/notes`); host agent **0.5.0** `POST /notes/create` runs `osascript` (folder made when missing). Settings **Apple Notes** (`ASK_NOTES`) and **Notes folder** (`ASK_NOTES_FOLDER`). Tests `ask/tests/test_applenotes.py`. |

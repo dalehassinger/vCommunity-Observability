@@ -1,0 +1,73 @@
+{# The chat's Sources menu, styled like Open WebUI's + menu: a list of groups, each opening a
+   panel of on/off switches. Every switch is the same check box as in _scope_rows.html (same
+   value and data-plugin), so static/scope.js applies the same picking rules.
+   Needs: sources, sel (picked values), mcp_servers, web_search, brave_search, local_fetch. #}
+{% set enabled = sources | selectattr('enabled') | list %}
+{% set groups = [('web-site', 'Blogs and web sites', 'globe'), ('markdown-repo', 'Markdown repositories', 'doc'), ('pdf', 'PDF documents', 'pdf'), ('openapi', 'API specs', 'api'), ('x-posts', 'X posts', 'x'), ('spreadsheet', 'Spreadsheets', 'table')] %}
+{% set web_on = (web_search and web_search.available) or (brave_search and brave_search.available) or (local_fetch and local_fetch.available) %}
+{% macro icon(name) -%}
+<svg class="src-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+{%- if name == 'globe' %}<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+{%- elif name == 'doc' %}<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>
+{%- elif name == 'pdf' %}<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M9.5 16.5h5"/>
+{%- elif name == 'api' %}<path d="M8 4c-2 0-2 2-2 4s-2 4-2 4 2 0 2 4 0 4 2 4M16 4c2 0 2 2 2 4s2 4 2 4-2 0-2 4 0 4-2 4"/>
+{%- elif name == 'x' %}<path d="M5 4l14 16M19 4L5 20"/>
+{%- elif name == 'table' %}<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M4 10h16M4 15h16M10 5v14"/>
+{%- elif name == 'folder' %}<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+{%- elif name == 'search' %}<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>
+{%- elif name == 'tool' %}<path d="M14.5 6.5a4 4 0 0 0-5.3 5L4 16.7 7.3 20l5.2-5.2a4 4 0 0 0 5-5.3l-2.4 2.4-2.6-.7-.7-2.6z"/>
+{%- elif name == 'all' %}<path d="M4 6h16M4 12h16M4 18h16"/>
+{%- elif name == 'none' %}<path d="M5 11.5h14a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-7l-4 3v-3H5A1.5 1.5 0 0 1 3.5 17v-4A1.5 1.5 0 0 1 5 11.5z"/><path d="M12 3v5M9.5 5.5L12 8l2.5-2.5"/>
+{%- endif %}</svg>
+{%- endmacro %}
+{% macro row(value, plugin, title, ico, tip='') -%}
+<label class="src-row src-toggle"{% if tip %} title="{{ tip }}"{% endif %}>{{ icon(ico) }}<span class="src-name">{{ title }}</span><input type="checkbox" value="{{ value }}" data-plugin="{{ plugin }}" {{ 'checked' if value in sel else '' }}><span class="src-switch" aria-hidden="true"></span></label>
+{%- endmacro %}
+{% set cats = [] %}
+{% for plugin, label, ico in groups %}{% set items = enabled | selectattr('plugin', 'equalto', plugin) | list %}{% if items %}{% set _ = cats.append((plugin, label, ico, items)) %}{% endif %}{% endfor %}
+{% set others = enabled | rejectattr('plugin', 'in', ['web-site', 'markdown-repo', 'pdf', 'openapi', 'x-posts', 'spreadsheet']) | list %}
+    <div class="src-view src-main" data-view="main">
+      <button type="button" class="src-row" data-scope-all aria-pressed="false" title="Every source except spreadsheets">{{ icon('all') }}<span class="src-name">All sources</span><span class="src-check" aria-hidden="true">✓</span></button>
+      {{ row('none', 'none', 'No sources (just the model)', 'none', 'No search: the model works only with what you type or paste (rephrase, grammar, summarize, translate)') }}
+      <div class="src-sep" role="separator"></div>
+      {% for plugin, label, ico, items in cats %}
+      <button type="button" class="src-row src-cat" data-open="{{ plugin }}">{{ icon(ico) }}<span class="src-name">{{ label }}</span><span class="src-count" data-count="{{ plugin }}">{{ items | length }}</span><svg class="src-chev" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      {% endfor %}
+      {% if others %}
+      <button type="button" class="src-row src-cat" data-open="other">{{ icon('folder') }}<span class="src-name">Other sources</span><span class="src-count" data-count="other">{{ others | length }}</span><svg class="src-chev" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      {% endif %}
+      {% if web_on or mcp_servers %}<div class="src-sep" role="separator"></div>{% endif %}
+      {% if web_on %}
+      <button type="button" class="src-row src-cat" data-open="web">{{ icon('search') }}<span class="src-name">Web</span><span class="src-count" data-count="web"></span><svg class="src-chev" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      {% endif %}
+      {% if mcp_servers %}
+      <button type="button" class="src-row src-cat" data-open="mcp">{{ icon('tool') }}<span class="src-name">Tools</span><span class="src-count" data-count="mcp">{{ mcp_servers | length }}</span><svg class="src-chev" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      {% endif %}
+    </div>
+{% macro sub(key, label, only='', manage='') -%}
+    <div class="src-view src-sub" data-view="{{ key }}" hidden>
+      <div class="src-sub-head">
+        <button type="button" class="src-back" data-back aria-label="Back to all groups"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <span class="src-sub-title">{{ label }}</span><span class="src-count" data-count="{{ key }}"></span>
+        <span class="src-sub-actions">{% if only %}<button type="button" class="link-btn" data-scope-only="{{ only }}" title="Pick every source in this group and nothing else">Only these</button>{% endif %}{% if manage %}<a class="link-btn" href="{{ manage }}">Manage</a>{% endif %}</span>
+      </div>
+      <label class="src-search"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><input type="search" placeholder="Search {{ label | lower }}" aria-label="Search {{ label | lower }}" data-filter></label>
+      <div class="src-rows">{{ caller() }}</div>
+    </div>
+{%- endmacro %}
+{% for plugin, label, ico, items in cats %}
+{% call sub(plugin, label, plugin if items | length > 1 else '') %}{% for s in items %}{{ row(s.name, s.plugin, s.title, ico) }}{% endfor %}{% endcall %}
+{% endfor %}
+{% if others %}
+{% call sub('other', 'Other sources') %}{% for s in others %}{{ row(s.name, s.plugin, s.title, 'folder') }}{% endfor %}{% endcall %}
+{% endif %}
+{% if web_on %}
+{% call sub('web', 'Web') %}
+{%- if web_search and web_search.available %}{{ row('web:ollama', 'web', 'Web search (Ollama)', 'search', "The model may search the web (Ollama web search) when the sources don't answer") }}{{ row('web:fetch', 'web', 'Web fetch (Ollama)', 'globe', 'The model may read the pages your question names (Ollama web fetch, one call per page). It cannot search') }}{% endif %}
+{%- if brave_search and brave_search.available %}{{ row('web:brave', 'web', 'Web search (Brave)', 'search', "The model may search the web (Brave Search) when the sources don't answer") }}{% endif %}
+{%- if local_fetch and local_fetch.available %}{{ row('web:local', 'web', 'Web fetch (local)', 'globe', 'The model may read the pages your question names. Ask downloads them itself: free, and it reads internal pages too. It cannot search') }}{% endif %}
+{% endcall %}
+{% endif %}
+{% if mcp_servers %}
+{% call sub('mcp', 'Tools', '', '/tools') %}{% for m in mcp_servers %}{{ row('mcp:' ~ m.name, 'mcp', m.name, 'tool', (m.tools | length) ~ ' tools' ~ (' (starting)' if m.starting else '') ~ (': ' ~ m.error if m.error else '')) }}{% endfor %}{% endcall %}
+{% endif %}

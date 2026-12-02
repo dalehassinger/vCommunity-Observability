@@ -224,6 +224,58 @@ a.cite:hover { background: var(--primary); color: #fff; text-decoration: none; }
 .scope-fold { font-size: 12px; }
 .scope-foot { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11px; color: var(--subtle); }
 .scope select, .field select { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--text); max-width: 260px; }
+/* Chat Sources: a + menu like Open WebUI's (templates/_scope_menu.html, static/ask.js).
+   Main view lists the groups; a group opens a panel of on/off switches (the check boxes). */
+.src-menu { position: relative; flex: none; }
+.src-plus { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+  border: 1px solid var(--border); border-radius: 50%; background: var(--surface-2, var(--surface)); color: var(--text); cursor: pointer; }
+.src-plus:hover, .src-plus[aria-expanded="true"] { border-color: var(--primary); }
+.src-plus[aria-expanded="true"] svg { transform: rotate(45deg); }
+.src-plus svg { transition: transform .15s ease; }
+.src-plus:focus-visible, .src-pill:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.src-pill { flex: 0 1 auto; min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: inherit; font-size: 12.5px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 14px;
+  background: var(--surface-2, var(--surface)); color: var(--text); cursor: pointer; }
+.src-pill:hover { border-color: var(--primary); }
+.src-pill.picked { border-color: var(--primary); color: var(--primary); }
+.src-pop { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 40; width: 320px; max-width: calc(100vw - 32px);
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.28); padding: 6px; font-size: 13.5px; }
+.src-pop[hidden], .src-view[hidden], .src-row[hidden] { display: none; }
+.src-pop .scope-head { padding: 4px 8px 2px; }
+.src-pop .scope-warn { margin: 4px 4px 6px; }
+.src-view { max-height: min(52vh, 440px); overflow-y: auto; }
+.src-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; position: relative; user-select: none; }
+.src-row:hover, .src-row:focus-visible, .src-row:focus-within { background: var(--hover, rgba(0,114,163,.08)); outline: none; }
+.src-ico { flex: none; color: var(--subtle); }
+.src-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.src-count { font-size: 12px; color: var(--subtle); }
+.src-count.on { color: var(--primary); font-weight: 600; }
+.src-chev { flex: none; color: var(--subtle); }
+.src-check { visibility: hidden; color: var(--primary); font-weight: 700; }
+.src-row[aria-pressed="true"] .src-check { visibility: visible; }
+.src-sep { height: 1px; margin: 4px 8px; background: var(--border); }
+/* The check box is hidden; the switch after it shows its state. */
+.src-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.src-switch { flex: none; position: relative; width: 30px; height: 17px; border-radius: 9px; background: var(--border); transition: background .15s; }
+.src-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
+.src-toggle input:checked + .src-switch { background: var(--primary); }
+.src-toggle input:checked + .src-switch::after { transform: translateX(13px); }
+.src-toggle input:focus-visible + .src-switch { outline: 2px solid var(--primary); outline-offset: 2px; }
+.src-sub-head { display: flex; align-items: center; gap: 6px; padding: 4px 6px 6px; font-weight: 600; }
+.src-sub-title { white-space: nowrap; }
+.src-sub-actions { margin-left: auto; display: inline-flex; gap: 10px; font-weight: 400; font-size: 12px; }
+.src-back { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+  background: none; color: var(--text); cursor: pointer; }
+.src-back:hover, .src-back:focus-visible { background: var(--hover, rgba(0,114,163,.08)); outline: none; }
+.src-search { display: flex; align-items: center; gap: 8px; margin: 0 4px 4px; padding: 5px 10px; border-radius: 8px;
+  background: var(--surface-2, var(--bg)); color: var(--subtle); }
+.src-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.src-search input:focus, .src-search input:focus-visible { border: 0; outline: 0; box-shadow: none; }
+.src-search:focus-within { box-shadow: inset 0 0 0 1px var(--primary); }
+.src-pop .scope-foot { margin: 4px 8px 2px; padding-top: 6px; border-top: 1px solid var(--border); }
 
 /* Sources page */
 .source-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
@@ -306,6 +358,7 @@ a.cite:hover { background: var(--primary); color: #fff; text-decoration: none; }
   .scope-groups { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .scope-gname { padding-top: 6px; }
   .scope-chip span, .scope-chip-btn { max-width: calc(100vw - 72px); }
+  .src-pill { max-width: calc(100vw - 120px); }
   .chat-head { flex-wrap: wrap; align-items: center; }
   .chat-title h1 { font-size: 20px; white-space: normal; }
 }

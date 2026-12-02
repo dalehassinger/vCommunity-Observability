@@ -1,0 +1,62 @@
+# vco-test-core: runs scripts/smoke_test.py (every module with sample data, every endpoint and
+# page, exports, Settings flows, the Logs syslog listener, then the unit tests in tests/) inside
+# the dashboards image that was just built. The step image is that local image, so k3s takes it
+# from the Docker engine's image store (imagePullPolicy Never: it is never pulled).
+# The image has no scripts/ or tests/, so they run from the mounted repository (read-only)
+# with the image's Python, packages and PowerShell. The smoke test's HTTP test client (httpx,
+# tekton/requirements-test.txt) is installed into /tmp in the pod, from vendor/test-wheels when
+# that folder has the wheels (no internet needed), else from PyPI. The image is not changed.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: vco-test-core
+  labels:
+    app.kubernetes.io/part-of: vcommunity-observability
+spec:
+  description: Smoke test and unit tests of the dashboards container, inside its image.
+  params:
+    - name: image
+      type: string
+      description: The dashboards image to test (must be local), e.g. vcommunity-observability:core-pwsh-0.1.0
+  workspaces:
+    - name: source
+      readOnly: true
+      description: The repository folder (scripts/smoke_test.py, tests/, modules/).
+  steps:
+    - name: smoke-test
+      image: $(params.image)
+      imagePullPolicy: Never
+      # root, so the tests can read the mounted repository whatever its file modes are on the Mac
+      # (the image's own user is 10001 / 10002). The mount is read-only either way.
+      securityContext:
+        runAsUser: 0
+      env:
+        - name: SRC
+          value: $(workspaces.source.path)
+        - name: VCO_MOCK
+          value: "1"
+        - name: HOME
+          value: /tmp
+        - name: PYTHONDONTWRITEBYTECODE
+          value: "1"
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          cd "$SRC"
+          python --version
+          if command -v pwsh > /dev/null; then pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'; fi
+          if ! python -c "import httpx" 2> /dev/null; then
+            echo "Installing the test client (tekton/requirements-test.txt) into /tmp/testlibs"
+            set -- --quiet --disable-pip-version-check --no-cache-dir --no-deps --require-hashes \
+                   --target /tmp/testlibs -r tekton/requirements-test.txt
+            if ls vendor/test-wheels/*.whl > /dev/null 2>&1; then
+              pip install "$@" --no-index --find-links vendor/test-wheels
+            else
+              echo "vendor/test-wheels has no wheels, so pip tries PyPI (needs internet)."
+              pip install "$@"
+            fi
+            export PYTHONPATH=/tmp/testlibs
+          fi
+          python scripts/smoke_test.py

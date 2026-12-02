@@ -1,0 +1,195 @@
+# vco-images: build and test the vCommunity-Observability container images on the local
+# Kubernetes (Rancher Desktop k3s with the dockerd / moby engine) without a registry.
+#
+#   check-source --+--> build-core --> test-core --+
+#                  |                               +--> summary (finally, always runs)
+#                  +--> build-ask  --> test-ask ---+
+#
+# The two builds run in parallel through the host's Docker engine, so the images land where
+# docker compose and k3s both see them. Nothing is pulled from the internet by the pipeline
+# itself: every step image is local (see README "Tekton pipeline"). Start it with
+# tekton/Start-VcoPipeline.ps1, or kubectl create -f tekton/pipelinerun.example.yaml
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: vco-images
+  labels:
+    app.kubernetes.io/part-of: vcommunity-observability
+spec:
+  description: Build the dashboards (core / core-pwsh) and Ask images, then test them inside the images.
+  params:
+    - name: coreImage
+      type: string
+      default: vcommunity-observability:core-pwsh-0.1.0
+      description: Dashboards image tag (same as docker-compose.yml, so compose uses it).
+    - name: coreTarget
+      type: string
+      default: core-pwsh
+      description: Dockerfile stage, core-pwsh (with PowerShell + PowerCLI) or core (Python only).
+    - name: askImage
+      type: string
+      default: vcommunity-ask:0.1.0
+      description: Ask image tag (same as docker-compose.yml).
+    - name: pythonImage
+      type: string
+      default: python:3.13-slim
+      description: Base image of both Dockerfiles (build arg PYTHON_IMAGE). Keep it local for air-gapped builds.
+    - name: pwshVersion
+      type: string
+      default: 7.6.9
+      description: PowerShell version for core-pwsh (build arg PWSH_VERSION, .env PWSH_VERSION).
+    - name: dotnetHwIntrinsic
+      type: string
+      default: "1"
+      description: '"0" if PowerShell dies with "Illegal instruction" (build arg DOTNET_EnableHWIntrinsic, .env DOTNET_HWINTRINSIC).'
+    - name: ocrLangs
+      type: string
+      default: ""
+      description: Extra Tesseract language packages for the Ask image (build arg OCR_LANGS).
+    - name: buildCore
+      type: string
+      default: "true"
+    - name: buildAsk
+      type: string
+      default: "true"
+    - name: runTests
+      type: string
+      default: "true"
+    - name: noCache
+      type: string
+      default: "false"
+    - name: pull
+      type: string
+      default: "false"
+      description: '"true" checks Docker Hub for a newer base image. Needs internet.'
+    - name: dockerCliImage
+      type: string
+      default: docker:27.5.1-cli
+      description: Image with the docker CLI for the build steps. Pull or docker load it once.
+  workspaces:
+    - name: source
+      description: The repository folder (PVC vco-ci-source, a hostPath of the repo on the Mac).
+  tasks:
+    - name: check-source
+      taskRef:
+        name: vco-check-source
+      params:
+        - name: pythonImage
+          value: $(params.pythonImage)
+        - name: dockerCliImage
+          value: $(params.dockerCliImage)
+      workspaces:
+        - name: source
+          workspace: source
+
+    - name: build-core
+      runAfter: [check-source]
+      when:
+        - input: $(params.buildCore)
+          operator: in
+          values: ["true"]
+      taskRef:
+        name: vco-docker-build
+      params:
+        - name: image
+          value: $(params.coreImage)
+        - name: dockerfile
+          value: Dockerfile
+        - name: target
+          value: $(params.coreTarget)
+        - name: buildArgs
+          value:
+            - PYTHON_IMAGE=$(params.pythonImage)
+            - PWSH_VERSION=$(params.pwshVersion)
+            - DOTNET_EnableHWIntrinsic=$(params.dotnetHwIntrinsic)
+        - name: noCache
+          value: $(params.noCache)
+        - name: pull
+          value: $(params.pull)
+        - name: dockerCliImage
+          value: $(params.dockerCliImage)
+      workspaces:
+        - name: source
+          workspace: source
+
+    - name: build-ask
+      runAfter: [check-source]
+      when:
+        - input: $(params.buildAsk)
+          operator: in
+          values: ["true"]
+      taskRef:
+        name: vco-docker-build
+      params:
+        - name: image
+          value: $(params.askImage)
+        - name: dockerfile
+          value: ask/Dockerfile
+        - name: buildArgs
+          value:
+            - PYTHON_IMAGE=$(params.pythonImage)
+            - OCR_LANGS=$(params.ocrLangs)
+        - name: noCache
+          value: $(params.noCache)
+        - name: pull
+          value: $(params.pull)
+        - name: dockerCliImage
+          value: $(params.dockerCliImage)
+      workspaces:
+        - name: source
+          workspace: source
+
+    - name: test-core
+      runAfter: [build-core]
+      when:
+        - input: $(params.runTests)
+          operator: in
+          values: ["true"]
+        - input: $(params.buildCore)
+          operator: in
+          values: ["true"]
+      taskRef:
+        name: vco-test-core
+      params:
+        - name: image
+          value: $(params.coreImage)
+      workspaces:
+        - name: source
+          workspace: source
+
+    - name: test-ask
+      runAfter: [build-ask]
+      when:
+        - input: $(params.runTests)
+          operator: in
+          values: ["true"]
+        - input: $(params.buildAsk)
+          operator: in
+          values: ["true"]
+      taskRef:
+        name: vco-test-ask
+      params:
+        - name: image
+          value: $(params.askImage)
+      workspaces:
+        - name: source
+          workspace: source
+
+  finally:
+    - name: summary
+      taskRef:
+        name: vco-summary
+      params:
+        - name: results
+          value:
+            - check-source=$(tasks.check-source.status)
+            - build-core=$(tasks.build-core.status)
+            - build-ask=$(tasks.build-ask.status)
+            - test-core=$(tasks.test-core.status)
+            - test-ask=$(tasks.test-ask.status)
+        - name: images
+          value:
+            - $(params.coreImage)
+            - $(params.askImage)
+        - name: dockerCliImage
+          value: $(params.dockerCliImage)

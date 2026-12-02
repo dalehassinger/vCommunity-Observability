@@ -1,0 +1,40 @@
+# The repository folder as a read-only volume for the vco-images pipeline (the "source"
+# workspace). Start-VcoPipeline.ps1 writes this for you with your -RepoPath; this copy is for
+# kubectl users. Change the path, then:  kubectl apply -f tekton/source-pv.example.yaml
+#
+# Rancher Desktop on macOS mounts your home folder into its VM at the same path, so the Mac
+# path works as a hostPath. On Windows (WSL) use /mnt/c/Users/<you>/... instead.
+# persistentVolumeReclaimPolicy Retain: deleting the PVC or PV never touches your files.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: vco-ci-source
+  labels:
+    app.kubernetes.io/part-of: vcommunity-observability
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: vco-ci
+    name: vco-ci-source
+  hostPath:
+    path: /Users/YOU/Documents/GitHub/vCommunity-Observability
+    type: Directory
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vco-ci-source
+  namespace: vco-ci
+  labels:
+    app.kubernetes.io/part-of: vcommunity-observability
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: vco-ci-source
+  resources:
+    requests:
+      storage: 1Gi

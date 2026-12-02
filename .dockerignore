@@ -15,3 +15,6 @@ docs/*
 .venv/
 # Local backups, bundles and copies (never part of an image)
 dist/
+# Tekton pipeline files and its test wheels (never part of an image)
+tekton/
+vendor/test-wheels/

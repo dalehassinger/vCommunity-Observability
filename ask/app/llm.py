@@ -1,4 +1,5 @@
-"""Model providers for Ask: Ollama (native API) and LM Studio (its OpenAI-compatible API).
+"""Model providers for Ask: Ollama (native API), LM Studio and llama.cpp's llama-server (both
+through their OpenAI-compatible API).
 
 Every caller asks `client(cfg)` for a `Models` object. It has the same methods as the Ollama
 client (models, embed, chat, chat_stream) and sends each call to the provider that owns the
@@ -7,13 +8,14 @@ model name:
   - LM Studio model names carry the prefix `lmstudio:` (for example
     `lmstudio:google/gemma-4-31b`), so a saved chat model, embedding model, saved prompt or
     scheduled prompt always knows where its model lives.
+  - llama.cpp (llama-server) model names carry the prefix `llamacpp:`.
   - Every other name is an Ollama model, as before (old settings keep working).
 
 LM Studio's streamed answer is turned into the same objects Ollama streams
 ({"message": {"content", "thinking", "tool_calls"}, "done", "eval_count", ...}), so the
 answer loop, tool calls and stats work the same for both.
 
-Each provider can be turned off in Settings (`ollama_enabled`, `lmstudio_enabled`). A model
+Each provider can be turned off in Settings (`ollama_enabled`, `lmstudio_enabled`, `llamacpp_enabled`). A model
 of a provider that is off is not listed, and asking it fails with a clear message.
 """
 
@@ -32,8 +34,11 @@ from .ollama import Ollama, OllamaError
 
 PREFIX = "lmstudio:"
 LMSTUDIO = "lmstudio"
+LLAMACPP = "llamacpp"
 OLLAMA = "ollama"
-LABELS = {OLLAMA: "Ollama", LMSTUDIO: "LM Studio"}
+PROVIDERS = (OLLAMA, LMSTUDIO, LLAMACPP)
+LABELS = {OLLAMA: "Ollama", LMSTUDIO: "LM Studio", LLAMACPP: "llama.cpp"}
+PREFIXES = {LMSTUDIO: PREFIX, LLAMACPP: "llamacpp:"}
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1", "[::1]")
 
 
@@ -42,12 +47,16 @@ class LLMError(OllamaError):
 
 
 def provider_of(model: str) -> str:
-    return LMSTUDIO if str(model or "").startswith(PREFIX) else OLLAMA
+    for p, pre in PREFIXES.items():
+        if str(model or "").startswith(pre):
+            return p
+    return OLLAMA
 
 
 def bare(model: str) -> str:
-    """The provider's own model id (without the `lmstudio:` prefix)."""
-    return model[len(PREFIX):] if str(model or "").startswith(PREFIX) else model
+    """The provider's own model id (without the `lmstudio:` / `llamacpp:` prefix)."""
+    pre = PREFIXES.get(provider_of(model))
+    return model[len(pre):] if pre else model
 
 
 def in_container() -> bool:
@@ -89,6 +98,8 @@ class LMStudio:
     """LM Studio's local server: model list (native /api/v0/models, else /v1/models), embeddings
     (/v1/embeddings) and streamed chat with tools (/v1/chat/completions)."""
 
+    NAME, LABEL, PREFIX, SEND_TTL = LMSTUDIO, "LM Studio", PREFIX, True
+
     def __init__(self, url: str, timeout: float = 600, api_key: str = ""):
         self.url = reach(url)
         self.timeout = timeout
@@ -99,7 +110,7 @@ class LMStudio:
         if isinstance(e, requests.ConnectionError) and in_container():
             hint = (" (LM Studio must accept connections from the network: Developer tab, Settings,"
                     " turn on 'Serve on Local Network', then start the server)")
-        return LLMError(f"Cannot reach LM Studio at {self.url}: {what}: {e.__class__.__name__}: {e}{hint}")
+        return LLMError(f"Cannot reach {self.LABEL} at {self.url}: {what}: {e.__class__.__name__}: {e}{hint}")
 
     def _post(self, path: str, body: dict[str, Any], **kw: Any) -> requests.Response:
         try:
@@ -113,7 +124,7 @@ class LMStudio:
                 msg = err.get("message") if isinstance(err, dict) else (err or r.text)
             except ValueError:
                 msg = r.text
-            raise LLMError(f"LM Studio {path} returned {r.status_code}: {str(msg)[:400]}")
+            raise LLMError(f"{self.LABEL} {path} returned {r.status_code}: {str(msg)[:400]}")
         return r
 
     def version(self) -> str:
@@ -165,7 +176,7 @@ class LMStudio:
                     caps.append("tools")
                 if typ == "vlm" or (have and "vision" in have):
                     caps.append("vision")
-            out.append({"name": PREFIX + mid, "label": mid, "provider": LMSTUDIO, "size": 0, "kind": kind,
+            out.append({"name": self.PREFIX + mid, "label": mid, "provider": self.NAME, "size": 0, "kind": kind,
                         "capabilities": caps, "parameter_size": m.get("quantization") or "",
                         "loaded": m.get("state") == "loaded" if "state" in m else None,
                         "context": m.get("loaded_context_length") or m.get("max_context_length")})
@@ -183,13 +194,13 @@ class LMStudio:
 
     def embed(self, model: str, texts: list[str], keep_alive: str = "10m") -> list[list[float]]:
         body: dict[str, Any] = {"model": bare(model), "input": texts}
-        ttl = keep_alive_seconds(keep_alive)
+        ttl = keep_alive_seconds(keep_alive) if self.SEND_TTL else None
         if ttl:
             body["ttl"] = ttl
         data = self._post("/v1/embeddings", body).json().get("data") or []
         vecs = [d.get("embedding") for d in sorted(data, key=lambda d: d.get("index", 0))]
         if len(vecs) != len(texts) or any(v is None for v in vecs):
-            raise LLMError(f"LM Studio returned {len(vecs)} embeddings for {len(texts)} inputs")
+            raise LLMError(f"{self.LABEL} returned {len(vecs)} embeddings for {len(texts)} inputs")
         return vecs
 
     @staticmethod
@@ -240,7 +251,7 @@ class LMStudio:
             body["temperature"] = options["temperature"]
         if tools:
             body["tools"] = tools
-        ttl = keep_alive_seconds(keep_alive)
+        ttl = keep_alive_seconds(keep_alive) if self.SEND_TTL else None
         if ttl:
             body["ttl"] = ttl
         t0 = time.time()
@@ -290,7 +301,7 @@ class LMStudio:
                     continue
                 if obj.get("error"):
                     err = obj["error"]
-                    raise LLMError("LM Studio: " + (err.get("message") if isinstance(err, dict) else str(err)))
+                    raise LLMError(f"{self.LABEL}: " + (err.get("message") if isinstance(err, dict) else str(err)))
                 if obj.get("usage"):
                     usage = obj["usage"]
                 for ch in obj.get("choices") or []:
@@ -338,17 +349,143 @@ class LMStudio:
 
 
 # ---------------------------------------------------------------------------------------------
+# llama.cpp
+
+
+class LlamaCpp(LMStudio):
+    """llama.cpp's llama-server (or llama-swap / llamafile in front of it): the same
+    OpenAI-compatible calls as LM Studio. /v1/models lists the model(s) it serves; with one
+    model loaded per server there is no load/unload (keep_alive is not sent). Tool calls need
+    llama-server started with --jinja; embeddings need --embeddings (and an embedding model)."""
+
+    NAME, LABEL, PREFIX, SEND_TTL = LLAMACPP, "llama.cpp", "llamacpp:", False
+
+    def __init__(self, url: str, timeout: float = 600, api_key: str = ""):
+        super().__init__(url, timeout, api_key)
+        # llama-server refuses a request whose Host is not the address it listens on ("Cross-origin
+        # request not allowed (see --cors-origins)", 403). When the typed 127.0.0.1 / localhost was
+        # sent to host.docker.internal, keep saying localhost so the Mac's server accepts it.
+        typed = urlsplit((url or "").strip())
+        if self.url != (url or "").strip().rstrip("/") and (typed.hostname or "").lower() in LOCAL_HOSTS:
+            self.headers["Host"] = "localhost" + (f":{typed.port}" if typed.port else "")
+
+    def _err(self, what: str, e: Exception) -> LLMError:
+        hint = ""
+        if isinstance(e, requests.ConnectionError) and in_container():
+            hint = (" (llama-server must listen on the network, not only on localhost: start it with"
+                    " --host 0.0.0.0)")
+        return LLMError(f"Cannot reach llama.cpp at {self.url}: {what}: {e.__class__.__name__}: {e}{hint}")
+
+    def _list(self) -> list[dict[str, Any]]:
+        try:
+            r = requests.get(f"{self.url}/v1/models", headers=self.headers, timeout=10)
+            r.raise_for_status()
+            return r.json().get("data") or []
+        except (requests.RequestException, ValueError) as e:
+            raise self._err("/v1/models", e) from e
+
+    def _props(self) -> dict[str, Any]:
+        """llama-server's /props (context size, build); {} when it has none (llama-swap, llamafile)."""
+        try:
+            r = requests.get(f"{self.url}/props", headers=self.headers, timeout=3)
+            return r.json() if r.status_code == 200 else {}
+        except (requests.RequestException, ValueError):
+            return {}
+
+    def version(self) -> str:
+        self._list()
+        info = self._props().get("build_info")
+        return str(info) if info else "server"
+
+    @staticmethod
+    def _status(m: dict[str, Any]) -> bool | None:
+        st = m.get("status")                    # router / llama-swap style: {"value": "loaded"} or "loaded"
+        if isinstance(st, dict):
+            st = st.get("value")
+        return None if st is None else str(st).lower() == "loaded"
+
+    @staticmethod
+    def _ctx_of(m: dict[str, Any]) -> int | None:
+        """A router model's own context size: --ctx-size in its start arguments, or ctx-size in its preset."""
+        st = m.get("status") if isinstance(m.get("status"), dict) else {}
+        args = [str(a) for a in (st.get("args") or [])]
+        for flag in ("--ctx-size", "-c"):
+            if flag in args[:-1]:
+                try:
+                    return int(args[args.index(flag) + 1])
+                except ValueError:
+                    pass
+        hit = re.search(r"^\s*ctx-size\s*=\s*(\d+)", str(st.get("preset") or ""), re.M)
+        return int(hit.group(1)) if hit else None
+
+    @staticmethod
+    def _info(m: dict[str, Any]) -> dict[str, Any]:
+        """Size, parameters, maximum context and kind from a plain llama-server's `meta` or a
+        router's `context_length`, `memory` and `tags`."""
+        mid, meta = str(m.get("id") or ""), m.get("meta") or {}
+        size = meta.get("size") or 0
+        if not size:
+            devs = ((m.get("memory") or {}).get("min") or {}).get("devices") or []
+            size = sum(int(d.get("model") or 0) for d in devs if isinstance(d, dict))
+        params = f"{meta['n_params'] / 1e9:.1f}B" if meta.get("n_params") else ""
+        if not params:
+            hit = re.search(r"(?<![\w.])(\d+(?:\.\d+)?)[Bb](?![a-zA-Z])", mid.split("/")[-1])
+            params = f"{hit.group(1)}B" if hit else ""
+        tags = [str(t).lower() for t in (m.get("tags") or [])]
+        embed = ("embedding" in tags or "embeddings" in tags or "embed" in mid.lower()
+                 or "embedding" in str(m.get("type") or "").lower())
+        return {"size": size, "params": params, "embed": embed,
+                "max_context": m.get("context_length") or meta.get("n_ctx_train")}
+
+    def models(self) -> list[dict[str, Any]]:
+        props = self._props()
+        ctx = (props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx")
+        out = []
+        for m in self._list():
+            mid = m.get("id") or ""
+            if not mid:
+                continue
+            i = self._info(m)
+            out.append({"name": self.PREFIX + mid, "label": mid, "provider": self.NAME, "size": i["size"],
+                        "kind": "embedding" if i["embed"] else "chat",
+                        "capabilities": ["embedding"] if i["embed"] else ["completion", "tools"],
+                        "parameter_size": i["params"],
+                        "loaded": self._status(m),
+                        "context": self._ctx_of(m) or ctx or i["max_context"]})
+        return sorted(out, key=lambda m: m["name"].lower())
+
+    def loaded(self) -> list[dict[str, Any]]:
+        """Models the server holds now (Performance page). A plain llama-server serves its one
+        model all the time; a router reports a status per model."""
+        props = self._props()
+        ctx = (props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx")
+        rows = []
+        for m in self._list():
+            if self._status(m) is False:
+                continue
+            meta, i = m.get("meta") or {}, self._info(m)
+            mid = str(m.get("id") or "")
+            quant = meta.get("ftype") or (mid.rsplit(":", 1)[1] if ":" in mid else "")
+            rows.append({"name": mid, "type": "embeddings" if i["embed"] else "llm",
+                         "quant": quant, "context": self._ctx_of(m) or ctx, "max_context": i["max_context"],
+                         "arch": meta.get("arch") or "", "size": i["size"] or None})
+        return rows
+
+
+# ---------------------------------------------------------------------------------------------
 # The router
 
 
 class Models:
-    """One client for both providers; each call goes to the provider of its model."""
+    """One client for all providers; each call goes to the provider of its model."""
 
     def __init__(self, cfg: dict[str, Any]):
         self.cfg = cfg
-        self.on = {OLLAMA: bool(cfg.get("ollama_enabled", True)), LMSTUDIO: bool(cfg.get("lmstudio_enabled", False))}
+        self.on = {OLLAMA: bool(cfg.get("ollama_enabled", True)), LMSTUDIO: bool(cfg.get("lmstudio_enabled", False)),
+                   LLAMACPP: bool(cfg.get("llamacpp_enabled", False))}
         self._ollama: Ollama | None = None
         self._lms: LMStudio | None = None
+        self._llama: LlamaCpp | None = None
 
     @property
     def ollama(self) -> Ollama:
@@ -363,19 +500,26 @@ class Models:
                                  api_key=os.environ.get("ASK_LMSTUDIO_API_KEY", ""))
         return self._lms
 
+    @property
+    def llamacpp(self) -> LlamaCpp:
+        if self._llama is None:
+            self._llama = LlamaCpp(self.cfg.get("llamacpp_url") or "http://127.0.0.1:9931",
+                                   api_key=os.environ.get("ASK_LLAMACPP_API_KEY", ""))
+        return self._llama
+
     def _for(self, model: str) -> Any:
         p = provider_of(model)
         if not self.on[p]:
-            other = LABELS[LMSTUDIO if p == OLLAMA else OLLAMA]
+            others = " or ".join(LABELS[o] for o in PROVIDERS if o != p and self.on[o]) or "another provider's"
             raise LLMError(f"{LABELS[p]} is turned off in Settings, so the model {bare(model)} can't be used. "
-                           f"Turn {LABELS[p]} on, or pick an {other} model.")
-        return self.lmstudio if p == LMSTUDIO else self.ollama
+                           f"Turn {LABELS[p]} on, or pick a {others} model.")
+        return {OLLAMA: lambda: self.ollama, LMSTUDIO: lambda: self.lmstudio, LLAMACPP: lambda: self.llamacpp}[p]()
 
     def models(self) -> dict[str, Any]:
         """{"ok", "models", "providers": {name: {"on", "ok", "url", "version"|"error", "count"}}}.
         ok = at least one provider that is on answered."""
         res: dict[str, Any] = {"ok": False, "models": [], "providers": {}}
-        for p, cli in ((OLLAMA, lambda: self.ollama), (LMSTUDIO, lambda: self.lmstudio)):
+        for p, cli in ((OLLAMA, lambda: self.ollama), (LMSTUDIO, lambda: self.lmstudio), (LLAMACPP, lambda: self.llamacpp)):
             info: dict[str, Any] = {"on": self.on[p], "label": LABELS[p]}
             res["providers"][p] = info
             if not self.on[p]:
@@ -393,7 +537,7 @@ class Models:
             except OllamaError as e:
                 info.update(ok=False, error=str(e))
         if not any(self.on.values()):
-            res["error"] = "Ollama and LM Studio are both turned off in Settings."
+            res["error"] = "Ollama, LM Studio and llama.cpp are all turned off in Settings."
         elif not res["ok"]:
             res["error"] = " ".join(i.get("error", "") for i in res["providers"].values() if i["on"])
         return res
@@ -418,7 +562,9 @@ def client(cfg: dict[str, Any]) -> Models:
 
 def check(provider: str, url: str) -> dict[str, Any]:
     """Settings page Test connection for one provider at an URL (not saved yet)."""
-    c: Any = LMStudio(url) if provider == LMSTUDIO else Ollama(reach(url))
+    c: Any = (LMStudio(url, api_key=os.environ.get("ASK_LMSTUDIO_API_KEY", "")) if provider == LMSTUDIO
+              else LlamaCpp(url, api_key=os.environ.get("ASK_LLAMACPP_API_KEY", "")) if provider == LLAMACPP
+              else Ollama(reach(url)))
     try:
         ms = c.models()
         for m in ms:

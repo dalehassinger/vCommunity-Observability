@@ -77,7 +77,7 @@
 
 <div class="form-grid">
   <div class="card">
-    <div class="card-header">Models: Ollama and LM Studio</div>
+    <div class="card-header">Models: Ollama, LM Studio and llama.cpp</div>
     <div class="card-block">
       <div class="field"><label for="s-ollama_enabled">Ollama{% if 'ollama_enabled' in overridden %}<span class="override">saved</span>{% endif %}</label>
         <div><label class="switch"><input type="checkbox" role="switch" id="s-ollama_enabled" data-key="ollama_enabled" data-provider="ollama" {{ 'checked' if settings.ollama_enabled else '' }}><span></span>Use Ollama models</label>
@@ -99,9 +99,21 @@
             LM Studio models show as <code>lmstudio:&lt;model&gt;</code>. Their context length is set in LM Studio when the model loads
             (Model context below applies to Ollama only).</div>
           <button class="btn btn-outline" type="button" id="test-lmstudio" style="margin-top:8px">Test connection</button></div></div>
+      <div class="field"><label for="s-llamacpp_enabled">llama.cpp{% if 'llamacpp_enabled' in overridden %}<span class="override">saved</span>{% endif %}</label>
+        <div><label class="switch"><input type="checkbox" role="switch" id="s-llamacpp_enabled" data-key="llamacpp_enabled" data-provider="llamacpp" {{ 'checked' if settings.llamacpp_enabled else '' }}><span></span>Use llama.cpp models (llama-server)</label>
+          <div class="ollama-status" id="llamacpp-status"><span class="status"><i></i></span><span>llama.cpp is off.</span></div></div></div>
+      <div class="field" data-for="llamacpp"><label for="s-llamacpp_url">llama.cpp URL{% if 'llamacpp_url' in overridden %}<span class="override">saved</span>{% endif %}</label>
+        <div><input type="text" id="s-llamacpp_url" data-key="llamacpp_url" value="{{ settings.llamacpp_url }}">
+          <div class="hint">The address <code>llama-server</code> listens on, for example <code>http://127.0.0.1:9931</code>
+            (<code>127.0.0.1</code> and <code>localhost</code> are sent to <code>host.docker.internal</code> inside the container).
+            Start it with <code>--host 0.0.0.0</code> so the container can reach it, <code>--jinja</code> so models can call tools
+            (web search, MCP), and <code>--embeddings</code> only for an embedding model. Models show as <code>llamacpp:&lt;model&gt;</code>.
+            The context length is the server's <code>-c</code> (Model context below applies to Ollama only).
+            An API key (<code>--api-key</code>) goes in <code>ASK_LLAMACPP_API_KEY</code> in <code>.env</code>.</div>
+          <button class="btn btn-outline" type="button" id="test-llamacpp" style="margin-top:8px">Test connection</button></div></div>
       <div class="field"><label for="s-chat_model">Chat model{% if 'chat_model' in overridden %}<span class="override">saved</span>{% endif %}</label>
         <div><select id="s-chat_model" data-key="chat_model" data-current="{{ settings.chat_model }}"><option>{{ settings.chat_model }}</option></select>
-          <div class="hint">Answers the questions, from Ollama or LM Studio. 27-32B models follow "answer only from the sources" best. You can also switch it from the model menu under the question box.</div></div></div>
+          <div class="hint">Answers the questions, from Ollama, LM Studio or llama.cpp. 27-32B models follow "answer only from the sources" best. You can also switch it from the model menu under the question box.</div></div></div>
       <div class="field"><label for="s-embed_model">Embedding model{% if 'embed_model' in overridden %}<span class="override">saved</span>{% endif %}</label>
         <div><select id="s-embed_model" data-key="embed_model" data-current="{{ settings.embed_model }}"><option>{{ settings.embed_model }}</option></select>
           <div class="hint">Turns text into vectors for search. <b>Changing it clears the index and re-embeds every source.</b></div></div></div>
@@ -316,8 +328,9 @@
 })();
 (function () {
   var DEFAULT_PROMPT = {{ defaults.system_prompt | tojson }};
-  var NAMES = { ollama: 'Ollama', lmstudio: 'LM Studio' };
-  var lists = { ollama: [], lmstudio: [] };          // models from each provider's last test
+  var NAMES = { ollama: 'Ollama', lmstudio: 'LM Studio', llamacpp: 'llama.cpp' };
+  var PROVS = ['ollama', 'lmstudio', 'llamacpp'];
+  var lists = { ollama: [], lmstudio: [], llamacpp: [] };          // models from each provider's last test
   function onOff(p) { return document.getElementById('s-' + p + '_enabled').checked; }
   function setStatus(ok, text, p) {
     var status = document.getElementById((p || 'ollama') + '-status');
@@ -326,6 +339,7 @@
     var t = document.createElement('span'); t.textContent = text;
     status.appendChild(s); status.appendChild(t);
   }
+  function provOf(name) { var p = /^(lmstudio|llamacpp):/.exec(name || ''); return p ? p[1] : 'ollama'; }
   function fill(select, models) {
     var cur = select.dataset.current;
     select.innerHTML = '';
@@ -337,11 +351,11 @@
       names = models.map(function (m) { return m.name; });
     }
     if (cur && names.indexOf(cur) < 0) models = [{ name: cur, missing: true }].concat(models);
-    // One group per provider (Ollama, LM Studio); a saved model that isn't listed comes first.
+    // One group per provider (Ollama, LM Studio, llama.cpp); a saved model that isn't listed comes first.
     models.forEach(function (m) {
       var o = document.createElement('option'); o.value = m.name;
       o.textContent = (m.label || m.name) + (m.parameter_size ? ' (' + m.parameter_size + ')' : '')
-        + (m.missing ? (m.name.indexOf('lmstudio:') === 0 && !onOff('lmstudio') || m.name.indexOf('lmstudio:') !== 0 && !onOff('ollama') ? ' (provider turned off)' : ' (not installed)') : '');
+        + (m.missing ? (!onOff(provOf(m.name)) ? ' (provider turned off)' : ' (not installed)') : '');
       if (m.missing || !m.provider) { select.appendChild(o); return; }
       if (!groups[m.provider]) { groups[m.provider] = document.createElement('optgroup'); groups[m.provider].label = NAMES[m.provider] || m.provider; select.appendChild(groups[m.provider]); }
       groups[m.provider].appendChild(o);
@@ -349,12 +363,13 @@
     select.value = cur;
   }
   function refill() {
-    var all = (onOff('ollama') ? lists.ollama : []).concat(onOff('lmstudio') ? lists.lmstudio : []);
+    var all = [];
+    PROVS.forEach(function (p) { if (onOff(p)) all = all.concat(lists[p]); });
     fill(document.getElementById('s-chat_model'), all.filter(function (m) { return m.kind === 'chat'; }));
     fill(document.getElementById('s-embed_model'), all.filter(function (m) { return m.kind === 'embedding'; }));
   }
   function showFields() {
-    ['ollama', 'lmstudio'].forEach(function (p) {
+    PROVS.forEach(function (p) {
       document.querySelectorAll('[data-for="' + p + '"]').forEach(function (f) { f.hidden = !onOff(p); });
     });
   }
@@ -369,13 +384,12 @@
       if (!d.ok) { setStatus(false, d.error, p); refill(); return; }
       var chat = d.models.filter(function (m) { return m.kind === 'chat'; });
       var emb = d.models.filter(function (m) { return m.kind === 'embedding'; });
-      setStatus(true, 'Connected to ' + NAMES[p] + (p === 'ollama' ? ' ' + d.version : '') + ' at ' + d.url + ': ' + chat.length + ' chat and ' + emb.length + ' embedding models.', p);
+      setStatus(true, 'Connected to ' + NAMES[p] + (p !== 'lmstudio' && d.version ? ' ' + d.version : '') + ' at ' + d.url + ': ' + chat.length + ' chat and ' + emb.length + ' embedding models.', p);
       refill();
     } catch (e) { setStatus(false, e.message, p); }
   }
-  document.getElementById('test-ollama').onclick = function () { test('ollama'); };
-  document.getElementById('test-lmstudio').onclick = function () { test('lmstudio'); };
-  ['ollama', 'lmstudio'].forEach(function (p) {
+  PROVS.forEach(function (p) {
+    document.getElementById('test-' + p).onclick = function () { test(p); };
     document.getElementById('s-' + p + '_enabled').addEventListener('change', function () { showFields(); test(p); });
   });
   showFields();
@@ -417,7 +431,7 @@
       if (navChanged) setTimeout(function () { location.reload(); }, 1200);
     } catch (e) { m.textContent = 'Not saved: ' + e.message; m.className = 'form-msg bad'; }
   };
-  test('ollama'); test('lmstudio');
+  PROVS.forEach(function (p) { test(p); });
 })();
 </script>
 {% endblock %}

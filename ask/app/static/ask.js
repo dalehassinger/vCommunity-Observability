@@ -30,9 +30,10 @@
   var thread = document.getElementById('thread');
   var form = document.getElementById('composer');
   var input = document.getElementById('question');
-  // Sources picker: buttons under the prompt, grouped by kind (each is a check box styled as a
-  // button). Nothing picked = "all" (every source except spreadsheets). A new chat starts with
-  // the last selection, and the list can be folded (both kept in this browser only).
+  // Sources picker: the + menu in the prompt bar, grouped by kind (each source is a check box
+  // shown as a switch). Nothing picked = "all" (every source except spreadsheets). A new chat
+  // starts with the last selection (kept in this browser only).
+  var scopeCounts = null;
   var scopePick = document.getElementById('scope-pick');
   // The picking rules live in static/scope.js (shared with the Saved and Scheduled prompts forms).
   var scope = scopePick ? AskScope.bind(scopePick, {
@@ -40,6 +41,7 @@
     onChange: function (byUser) {
       // A pick by hand is remembered for the next new chat (a saved prompt's pick is not).
       if (byUser) { try { localStorage.setItem('ask.scope', JSON.stringify(scope.picked())); } catch (e) { /* private window */ } }
+      if (scopeCounts) scopeCounts();
     }
   }) : null;
   var scopeBoxes = scope ? scope.boxes() : [];
@@ -50,24 +52,62 @@
       try { scope.set(JSON.parse(localStorage.getItem('ask.scope') || '[]')); } catch (e) { /* nothing saved */ }
     }
     scopeRefresh(false);
-    var fold = document.getElementById('scope-fold');
-    if (fold) {
-      var setFold = function (folded, save) {
-        scopePick.classList.toggle('folded', folded);
-        fold.setAttribute('aria-expanded', folded ? 'false' : 'true');
-        fold.textContent = folded ? 'Show list' : 'Hide list';
-        if (save) { try { localStorage.setItem('ask.scope.folded', folded ? '1' : '0'); } catch (e) { /* private window */ } }
-      };
-      // Folded on a phone or a short screen (a laptop) unless the reader chose otherwise: the
-      // list sits in the sticky composer and would leave only a strip of the answer above it.
-      var folded0 = window.matchMedia('(max-width: 600px), (max-height: 820px)').matches;
-      try { var f = localStorage.getItem('ask.scope.folded'); if (f !== null) folded0 = f === '1'; } catch (e) { /* private window */ }
-      setFold(folded0, false);
-      fold.addEventListener('click', function () { setFold(!scopePick.classList.contains('folded'), true); });
-      // A click in the question box folds the list (not saved: Show list opens it again).
-      var q = document.getElementById('question');
-      if (q) q.addEventListener('pointerdown', function () { if (!scopePick.classList.contains('folded')) setFold(true, false); });
-    }
+    // The + menu (like Open WebUI's): the main view lists the groups, a group opens its panel
+    // of switches. It stays open while switches are flipped; a click outside or Esc closes it.
+    var plus = document.getElementById('src-plus');
+    var pill = document.getElementById('scope-label');
+    var views = Array.prototype.slice.call(scopePick.querySelectorAll('.src-view'));
+    var showView = function (key) {
+      views.forEach(function (v) { v.hidden = v.getAttribute('data-view') !== key; });
+      var f = scopePick.querySelector('.src-view[data-view="' + key + '"] [data-filter]');
+      if (f) { f.value = ''; filterRows(f); f.focus(); }
+      else { var first = scopePick.querySelector('.src-view[data-view="' + key + '"] .src-row'); if (first) first.focus(); }
+    };
+    var filterRows = function (f) {
+      var q = f.value.trim().toLowerCase();
+      f.closest('.src-view').querySelectorAll('.src-rows .src-row').forEach(function (r) {
+        r.hidden = !!q && r.textContent.toLowerCase().indexOf(q) < 0;
+      });
+    };
+    var openMenu = function (open) {
+      scopePick.hidden = !open;
+      plus.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) showView('main');
+    };
+    var countPicks = function () {
+      // Each group's count: picked/total when something in it is on, else the total.
+      scopePick.querySelectorAll('[data-count]').forEach(function (c) {
+        var key = c.getAttribute('data-count');
+        var view = scopePick.querySelector('.src-sub[data-view="' + key + '"]');
+        if (!view) return;
+        var all = view.querySelectorAll('input[type=checkbox]'), on = view.querySelectorAll('input[type=checkbox]:checked');
+        c.textContent = on.length ? on.length + '/' + all.length : String(all.length);
+        c.classList.toggle('on', on.length > 0);
+      });
+      if (pill) pill.classList.toggle('picked', scope.picked().length > 0);
+    };
+    scopeCounts = countPicks;
+    countPicks();
+    scopePick.addEventListener('click', function (e) {
+      var t = e.target.closest('[data-open],[data-back]');
+      if (!t) return;
+      if (t.hasAttribute('data-open')) showView(t.getAttribute('data-open'));
+      else if (t.hasAttribute('data-back')) showView('main');
+    });
+    scopePick.addEventListener('input', function (e) { if (e.target.hasAttribute('data-filter')) filterRows(e.target); });
+    // Enter in a search box would send the question (it sits inside the prompt form).
+    scopePick.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.hasAttribute('data-filter')) e.preventDefault(); });
+    plus.addEventListener('click', function () { openMenu(scopePick.hidden); });
+    if (pill) pill.addEventListener('click', function () { openMenu(true); });
+    document.addEventListener('pointerdown', function (e) {
+      if (!scopePick.hidden && !e.target.closest('#src-menu') && e.target !== pill) openMenu(false);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || scopePick.hidden) return;
+      var sub = views.some(function (v) { return !v.hidden && v.getAttribute('data-view') !== 'main'; });
+      if (sub) showView('main'); else { openMenu(false); plus.focus(); }
+      e.preventDefault();
+    });
   }
   var sendBtn = document.getElementById('send');
   var stopBtn = document.getElementById('stop');
@@ -1137,8 +1177,9 @@
     if (!text) { if (n) n.remove(); return; }
     if (!n) {
       n = el('div', 'scope-warn'); n.id = 'scope-warn'; n.setAttribute('role', 'status');
-      var head = scopePick.querySelector('.scope-head');
-      head.parentNode.insertBefore(n, head.nextSibling);
+      // Above the prompt box: the Sources menu is usually closed, so a note inside it would not be seen.
+      var box = document.querySelector('#composer .composer-box');
+      box.parentNode.insertBefore(n, box);
     }
     n.textContent = text;
   }

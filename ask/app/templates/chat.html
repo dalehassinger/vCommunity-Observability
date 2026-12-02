@@ -48,10 +48,24 @@
     <div class="composer-box">
       <textarea id="question" rows="1" placeholder="Ask a question about your knowledge sources…" aria-label="Question" required></textarea>
       <div class="composer-bar">
+      {# Sources: a + menu like Open WebUI's (groups, each opening a panel of switches).
+         Nothing picked = every source except spreadsheets. #}
+      {% set sel = chat.scope.split(',') if chat and chat.scope and chat.scope != 'all' else [] %}
+      <div class="src-menu" id="src-menu">
+        <button type="button" class="src-plus" id="src-plus" aria-haspopup="true" aria-expanded="false" aria-controls="scope-pick" title="Sources and tools">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <div class="src-pop" id="scope-pick" role="group" aria-label="Sources to search" hidden>
+          <div class="scope-head"><span class="scope-title">Sources</span></div>
+          {% include '_scope_menu.html' %}
+          <p class="scope-foot">Nothing picked searches every source except spreadsheets{{ ' and tools' if mcp_servers or web_search or brave_search or local_fetch else '' }}. Spreadsheets are used only when picked.</p>
+        </div>
+      </div>
+      <button type="button" class="src-pill" id="scope-label" aria-live="polite" title="Every source except spreadsheets">All sources (not spreadsheets)</button>
       <details class="model-menu composer-model" id="model-menu" data-current="{{ settings.chat_model }}">
         <summary class="model-btn" title="Chat model (for every chat): click to change it" aria-haspopup="menu">
           <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          <span class="model-current">{{ settings.chat_model | replace('lmstudio:', '') }}</span>
+          <span class="model-current">{{ settings.chat_model | replace('lmstudio:', '') | replace('llamacpp:', '') }}</span>
           <svg class="model-caret" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </summary>
         <div class="model-list" role="menu" aria-label="Chat model"></div>
@@ -67,26 +81,6 @@
         <span class="composer-hint">Enter to send · Shift+Enter for a new line · ↑ last question</span>
         <button class="btn btn-primary" id="send" type="submit">Send</button>
         <button class="btn btn-outline" id="stop" type="button" hidden>Stop</button>
-      </div>
-    </div>
-    {# Sources: buttons under the prompt, grouped by kind. Nothing picked = every source except spreadsheets. #}
-    {% set sel = chat.scope.split(',') if chat and chat.scope and chat.scope != 'all' else [] %}
-    {% set enabled = sources | selectattr('enabled') | list %}
-    {% set groups = [('web-site', 'Blogs and web sites'), ('markdown-repo', 'Markdown repositories'), ('pdf', 'PDF documents'), ('openapi', 'API specs'), ('x-posts', 'X posts'), ('spreadsheet', 'Spreadsheets')] %}
-    {% set web_on = (web_search and web_search.available) or (brave_search and brave_search.available) or (local_fetch and local_fetch.available) %}
-    <div class="scope-panel" id="scope-pick" role="group" aria-label="Sources to search">
-      <div class="scope-head">
-        <span class="scope-title">Sources</span>
-        <span class="scope-summary" id="scope-label" aria-live="polite">All sources (not spreadsheets)</span>
-        <span class="scope-quick">
-          <button type="button" class="scope-chip-btn" data-scope-all aria-pressed="false" title="Every source except spreadsheets">All sources</button>
-          <label class="scope-chip" title="No search: the model works only with what you type or paste (rephrase, grammar, summarize, translate)"><input type="checkbox" value="none" data-plugin="none" {{ 'checked' if 'none' in sel else '' }}><span>No sources (just the model)</span></label>
-        </span>
-        <button type="button" class="link-btn scope-fold" id="scope-fold" aria-expanded="true" aria-controls="scope-groups">Hide list</button>
-      </div>
-      <div class="scope-groups" id="scope-groups">
-        {% include '_scope_rows.html' %}
-        <p class="scope-foot">Click to pick one or more. Nothing picked searches every source except spreadsheets{{ ' and tools' if mcp_servers or web_on else '' }}. Spreadsheets are used only when picked.</p>
       </div>
     </div>
   </form>

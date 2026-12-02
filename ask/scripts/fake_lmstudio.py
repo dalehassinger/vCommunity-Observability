@@ -64,7 +64,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-        ids = {m["id"] for m in MODELS}
+        ids = {m["id"] for m in getattr(self, "MODELS", MODELS)}   # fake_llamacpp sets its own
         if body.get("model") not in ids:
             return self._json({"error": {"message": f"Model {body.get('model')!r} not found"}}, 404)
         if self.path == "/v1/embeddings":

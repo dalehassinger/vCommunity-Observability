@@ -154,7 +154,7 @@ def embed_text(doc: dict[str, Any], chunk: dict[str, Any], prefix: str) -> str:
 def embed_prefixes(model: str) -> tuple[str, str]:
     """Task prefixes some embedding models are trained with (document, query)."""
     m = llm.bare(model).lower()
-    if m.startswith("nomic-embed") or (llm.provider_of(model) == llm.LMSTUDIO and "nomic-embed" in m):
+    if m.startswith("nomic-embed") or (llm.provider_of(model) != llm.OLLAMA and "nomic-embed" in m):
         return "search_document: ", "search_query: "
     if "mxbai-embed" in m:
         return "", "Represent this sentence for searching relevant passages: "

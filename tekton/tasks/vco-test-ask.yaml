@@ -1,0 +1,45 @@
+# vco-test-ask: runs the vCommunity Ask unit tests (ask/tests) with the Ask image that was just
+# built: its Python, packages, git, Tesseract and poppler. No Ollama, LM Studio or network is
+# needed. The step image is that local image, so k3s takes it from the Docker engine's image
+# store (imagePullPolicy Never: it is never pulled).
+# The tests run from the mounted repository (read-only), not from the image's /app/tests,
+# because some of them also check the Mac host agent in ask/agent, which is not in the image.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: vco-test-ask
+  labels:
+    app.kubernetes.io/part-of: vcommunity-observability
+spec:
+  description: vCommunity Ask unit tests, inside the Ask image.
+  params:
+    - name: image
+      type: string
+      description: The Ask image to test (must be local), e.g. vcommunity-ask:0.1.0
+  workspaces:
+    - name: source
+      readOnly: true
+      description: The repository folder (ask/app, ask/tests, ask/agent).
+  steps:
+    - name: unittest
+      image: $(params.image)
+      imagePullPolicy: Never
+      # root, so the tests can read the mounted repository whatever its file modes are on the Mac
+      # (the image's own user is 10001 / 10002). The mount is read-only either way.
+      securityContext:
+        runAsUser: 0
+      env:
+        - name: SRC
+          value: $(workspaces.source.path)
+        - name: HOME
+          value: /tmp
+        - name: PYTHONDONTWRITEBYTECODE
+          value: "1"
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          cd "$SRC/ask"
+          python --version
+          python -m unittest discover -s tests -v

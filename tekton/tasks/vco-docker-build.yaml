@@ -1,0 +1,97 @@
+# vco-docker-build: builds one image with the host's Docker engine (Rancher Desktop moby)
+# through /var/run/docker.sock. The image lands in the same image store that docker compose
+# and k3s use, so nothing is pushed to a registry and the test tasks can run it directly.
+# Layers come from the engine's build cache, so a code change rebuilds only the last layers.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: vco-docker-build
+  labels:
+    app.kubernetes.io/part-of: vcommunity-observability
+spec:
+  description: Build one image from the repository with the host Docker engine (no registry).
+  params:
+    - name: image
+      type: string
+      description: Tag to build, e.g. vcommunity-ask:0.1.0
+    - name: dockerfile
+      type: string
+      default: Dockerfile
+      description: Dockerfile path, relative to the repository root.
+    - name: target
+      type: string
+      default: ""
+      description: Build stage (--target), empty for the last stage.
+    - name: buildArgs
+      type: array
+      default: []
+      description: NAME=value build arguments. Empty entries are skipped.
+    - name: noCache
+      type: string
+      default: "false"
+      description: '"true" builds every layer again (--no-cache).'
+    - name: pull
+      type: string
+      default: "false"
+      description: '"true" checks the registry for a newer base image (--pull). Needs internet.'
+    - name: dockerCliImage
+      type: string
+      default: docker:27.5.1-cli
+      description: Image with the docker CLI and buildx plugin (must be local).
+  workspaces:
+    - name: source
+      readOnly: true
+      description: The repository folder (the build context).
+  results:
+    - name: imageId
+      description: Image ID (sha256) of the image that was built.
+  volumes:
+    - name: docker-sock
+      hostPath:
+        path: /var/run/docker.sock
+        type: Socket
+  steps:
+    - name: build
+      image: $(params.dockerCliImage)
+      imagePullPolicy: IfNotPresent
+      volumeMounts:
+        - name: docker-sock
+          mountPath: /var/run/docker.sock
+      env:
+        - name: DOCKER_BUILDKIT
+          value: "1"
+        - name: SRC
+          value: $(workspaces.source.path)
+        - name: IMAGE
+          value: $(params.image)
+        - name: DOCKERFILE
+          value: $(params.dockerfile)
+        - name: TARGET
+          value: $(params.target)
+        - name: NO_CACHE
+          value: $(params.noCache)
+        - name: PULL
+          value: $(params.pull)
+        - name: RESULT_ID
+          value: $(results.imageId.path)
+      # The build args arrive as "$@" (one argument each), so values with spaces stay whole.
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          for a do
+            shift
+            if [ -n "$a" ]; then set -- "$@" --build-arg "$a"; fi
+          done
+          if [ -n "$TARGET" ]; then set -- "$@" --target "$TARGET"; fi
+          if [ "$NO_CACHE" = "true" ]; then set -- "$@" --no-cache; fi
+          if [ "$PULL" = "true" ]; then set -- "$@" --pull; fi
+          echo "docker build -f $DOCKERFILE -t $IMAGE $* <repo>"
+          start=$(date +%s)
+          docker build --progress=plain -f "$SRC/$DOCKERFILE" -t "$IMAGE" "$@" "$SRC"
+          docker image inspect -f '{{.Id}}' "$IMAGE" | tr -d '\n' > "$RESULT_ID"
+          echo "Built $IMAGE ($(cat "$RESULT_ID")) in $(( $(date +%s) - start )) s"
+        - vco-docker-build
+      args:
+        - $(params.buildArgs[*])

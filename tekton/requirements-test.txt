@@ -1,0 +1,10 @@
+# Test-only packages for the vco-test-core task: starlette's TestClient (used by
+# scripts/smoke_test.py) needs httpx. They are installed into /tmp inside the test pod, never
+# into an image. Pure-Python wheels, so one copy works on arm64 and x64.
+# Their dependencies (anyio, certifi, h11, idna) are already in the image (requirements.txt).
+# Local copies: vendor/test-wheels/ (Start-VcoPipeline.ps1 downloads them once and checks
+# these hashes), so the tests also run without internet.
+httpx==0.28.1 \
+    --hash=sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad
+httpcore==1.0.9 \
+    --hash=sha256:2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55

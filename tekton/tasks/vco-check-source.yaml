@@ -1,0 +1,81 @@
+# vco-check-source: first task of the vco-images pipeline.
+# Checks that the repository folder is mounted, that the Docker engine answers through the
+# socket, and which base images are already local (an air-gapped build needs them there).
+# Nothing is pulled or changed.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: vco-check-source
+  labels:
+    app.kubernetes.io/part-of: vcommunity-observability
+spec:
+  description: Check the repository folder, the Docker engine and the local base images.
+  params:
+    - name: pythonImage
+      type: string
+      default: python:3.13-slim
+      description: Base image both Dockerfiles start FROM (build arg PYTHON_IMAGE).
+    - name: dockerCliImage
+      type: string
+      default: docker:27.5.1-cli
+      description: Image with the docker CLI, used for this step (must be local).
+  workspaces:
+    - name: source
+      readOnly: true
+      description: The repository folder (bound to the vco-ci-source PVC, a hostPath of the repo).
+  results:
+    - name: dockerVersion
+      description: Docker engine version the builds run on.
+  volumes:
+    - name: docker-sock
+      hostPath:
+        path: /var/run/docker.sock
+        type: Socket
+  steps:
+    - name: check
+      image: $(params.dockerCliImage)
+      imagePullPolicy: IfNotPresent
+      volumeMounts:
+        - name: docker-sock
+          mountPath: /var/run/docker.sock
+      env:
+        - name: SRC
+          value: $(workspaces.source.path)
+        - name: PYTHON_IMAGE
+          value: $(params.pythonImage)
+        - name: RESULT_VERSION
+          value: $(results.dockerVersion.path)
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          echo "Repository folder: $SRC"
+          missing=0
+          for f in Dockerfile ask/Dockerfile requirements.txt ask/requirements.txt \
+                   scripts/smoke_test.py ask/tests vendor/pwsh docker-compose.yml; do
+            if [ -e "$SRC/$f" ]; then
+              echo "  ok       $f"
+            else
+              echo "  MISSING  $f"; missing=1
+            fi
+          done
+          if [ "$missing" = 1 ]; then
+            echo "The repository folder is not mounted, or is not the vCommunity-Observability repo."
+            echo "Check the vco-ci-source PersistentVolume path (Start-VcoPipeline.ps1 -RepoPath)."
+            exit 1
+          fi
+          if ! ver=$(docker version --format '{{.Server.Version}}' 2>/tmp/err); then
+            cat /tmp/err
+            echo "The Docker engine did not answer on /var/run/docker.sock."
+            echo "Rancher Desktop must use the dockerd (moby) engine, not containerd."
+            exit 1
+          fi
+          printf '%s' "$ver" > "$RESULT_VERSION"
+          echo "Docker engine: $ver"
+          if docker image inspect "$PYTHON_IMAGE" > /dev/null 2>&1; then
+            echo "Base image $PYTHON_IMAGE: local"
+          else
+            echo "WARNING: base image $PYTHON_IMAGE is not local. The build will try Docker Hub,"
+            echo "which fails without internet. Load it first: docker load -i <file>."
+          fi

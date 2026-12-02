@@ -48,7 +48,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 MAC = sys.platform == "darwin"
 
 
@@ -169,6 +169,16 @@ def is_lmstudio(comm: str) -> bool:
     base = os.path.basename(c)
     return ("lm studio" in c or "/.lmstudio/" in c or "/.cache/lm-studio/" in c
             or base in ("lms", "llmster") or base.startswith(("lm-studio", "lmstudio")))
+
+
+def is_llamacpp(comm: str) -> bool:
+    """llama.cpp's own server (llama-server, or llama-swap / llamafile in front of it), not the
+    llama.cpp engine LM Studio runs from ~/.lmstudio/ (that one counts as LM Studio)."""
+    c = comm.lower()
+    if is_lmstudio(c):
+        return False
+    base = os.path.basename(c)
+    return base.startswith(("llama-server", "llama-swap", "llamafile")) or base == "server" and "llama" in c
 
 
 def parse_ps(text: str, match=is_ollama) -> dict:
@@ -299,7 +309,7 @@ class Collector:
                      "used_pct": round(du.used / du.total * 100, 1)}
         ps = run(["ps", "-Ao", "pid=,%cpu=,rss=,comm="], 5)
         ncpu = (self.static.get("cores") or {}).get("total") or os.cpu_count() or 1
-        for key, match in (("ollama", is_ollama), ("lmstudio", is_lmstudio)):
+        for key, match in (("ollama", is_ollama), ("lmstudio", is_lmstudio), ("llamacpp", is_llamacpp)):
             d[key] = parse_ps(ps, match)
             d[key]["cpu_pct_of_host"] = round(d[key]["cpu_pct"] / ncpu, 1)
         for k in ("cpu", "memory"):

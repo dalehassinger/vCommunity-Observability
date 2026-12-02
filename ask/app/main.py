@@ -842,6 +842,11 @@ def create_app() -> FastAPI:
         """Settings page Test connection for LM Studio."""
         return llm.check(llm.LMSTUDIO, url or settings()["lmstudio_url"])
 
+    @app.get("/ui/llamacpp", include_in_schema=False)
+    def ui_llamacpp(url: str = ""):
+        """Settings page Test connection for llama.cpp (llama-server)."""
+        return llm.check(llm.LLAMACPP, url or settings()["llamacpp_url"])
+
     @app.get("/ui/models", include_in_schema=False)
     def ui_models():
         """Every model of the providers that are on (model menus, saved and scheduled prompts)."""
@@ -849,8 +854,8 @@ def create_app() -> FastAPI:
 
     @app.get("/api/models", tags=["chat"], dependencies=[Depends(require_token)])
     def api_models():
-        """Models Ask can use now, from Ollama and LM Studio (whichever are turned on).
-        LM Studio model names start with `lmstudio:`; use the name as is for `chat_model`,
+        """Models Ask can use now, from Ollama, LM Studio and llama.cpp (whichever are turned on).
+        LM Studio model names start with `lmstudio:`, llama.cpp ones with `llamacpp:`; use the name as is for `chat_model`,
         `embed_model` or a saved / scheduled prompt's model."""
         return llm.client(settings()).models()
 
@@ -874,20 +879,21 @@ def create_app() -> FastAPI:
         errors = {}
         vals = body.get("values") or {}
         try:
-            on_after = [bool(coerce("bool", vals.get(k, before.get(k)))) for k in ("ollama_enabled", "lmstudio_enabled")]
+            on_after = [bool(coerce("bool", vals.get(k, before.get(k)))) for k in ("ollama_enabled", "lmstudio_enabled", "llamacpp_enabled")]
         except (TypeError, ValueError):
             on_after = [True]
         if not any(on_after):
-            return JSONResponse({"ok": False, "errors": {"ollama_enabled": "turn on Ollama or LM Studio (or both)"}},
+            return JSONResponse({"ok": False, "errors": {"ollama_enabled": "turn on Ollama, LM Studio or llama.cpp (at least one)"}},
                                 status_code=400)
         # The chat and embedding models must come from a provider that stays on.
-        on = dict(zip((llm.OLLAMA, llm.LMSTUDIO), on_after))
+        on = dict(zip(llm.PROVIDERS, on_after))
         for key, what in (("chat_model", "chat"), ("embed_model", "embedding")):
             name = str(vals.get(key, before.get(key)) or "")
             p = llm.provider_of(name)
             if name and not on[p]:
                 errors[key] = (f"{llm.bare(name)} is an {llm.LABELS[p]} model and {llm.LABELS[p]} is turned off. "
-                               f"Pick {'an' if what[0] in 'aeiou' else 'a'} {what} model from {llm.LABELS[llm.LMSTUDIO if p == llm.OLLAMA else llm.OLLAMA]}")
+                               f"Pick {'an' if what[0] in 'aeiou' else 'a'} {what} model from "
+                               + " or ".join(llm.LABELS[q] for q in llm.PROVIDERS if q != p and on[q]))
         if errors:
             return JSONResponse({"ok": False, "errors": errors}, status_code=400)
         for key, value in vals.items():
@@ -898,7 +904,7 @@ def create_app() -> FastAPI:
             except (TypeError, ValueError):
                 errors[key] = "not a valid value"
                 continue
-            if key in ("ollama_url", "lmstudio_url") and not re.match(r"^https?://[^\s/]+", str(v)):
+            if key in ("ollama_url", "lmstudio_url", "llamacpp_url") and not re.match(r"^https?://[^\s/]+", str(v)):
                 errors[key] = "a full http:// or https:// address, for example http://127.0.0.1:1234"
                 continue
             if key == "web_budget" and not (0 <= v <= 100000):

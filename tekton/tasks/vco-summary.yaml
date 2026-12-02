@@ -1,0 +1,55 @@
+# vco-summary: last ("finally") task of the vco-images pipeline. Runs even when a build or a
+# test failed, and prints each task's outcome and the images now in the Docker engine.
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: vco-summary
+  labels:
+    app.kubernetes.io/part-of: vcommunity-observability
+spec:
+  description: Print the outcome of every task and the images that were built.
+  params:
+    - name: results
+      type: array
+      description: '"task=status" lines (Succeeded, Failed or None for skipped).'
+    - name: images
+      type: array
+      description: Image tags to show.
+    - name: dockerCliImage
+      type: string
+      default: docker:27.5.1-cli
+  volumes:
+    - name: docker-sock
+      hostPath:
+        path: /var/run/docker.sock
+        type: Socket
+  steps:
+    - name: summary
+      image: $(params.dockerCliImage)
+      imagePullPolicy: IfNotPresent
+      volumeMounts:
+        - name: docker-sock
+          mountPath: /var/run/docker.sock
+      command:
+        - sh
+        - -c
+        - |
+          echo "Task results (None = skipped):"
+          for a do
+            case "$a" in
+              --images) images=1; echo; echo "Images:"; continue ;;
+            esac
+            if [ "${images:-0}" = 1 ]; then
+              docker image ls --format '{{.Repository}}:{{.Tag}}  {{.ID}}  {{.CreatedSince}}  {{.Size}}' "$a" 2>/dev/null \
+                | sed 's/^/  /' | grep . || echo "  $a  (not found)"
+            else
+              echo "  $a"
+            fi
+          done
+          echo
+          echo "Run them with: docker compose up -d --no-build"
+        - vco-summary
+      args:
+        - $(params.results[*])
+        - --images
+        - $(params.images[*])

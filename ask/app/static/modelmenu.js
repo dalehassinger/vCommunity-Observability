@@ -25,14 +25,17 @@
       var d = await (await fetch('/ui/models', { cache: 'no-store' })).json();
       if (!d.ok) { msg(d.error || 'No model provider answered', 'err'); return; }
       var chat = d.models.filter(function (m) { return m.kind === 'chat'; });
-      if (!chat.length) { msg('No chat models installed in Ollama or LM Studio.', 'err'); return; }
+      if (!chat.length) { msg('No chat models installed in Ollama, LM Studio or llama.cpp.', 'err'); return; }
       list.innerHTML = '';
       var cur = box.dataset.current;
-      var both = chat.some(function (m) { return m.provider === 'lmstudio'; }) && chat.some(function (m) { return m.provider !== 'lmstudio'; });
+      var NAMES = { ollama: 'Ollama', lmstudio: 'LM Studio', llamacpp: 'llama.cpp' };
+      var provs = {};
+      chat.forEach(function (m) { provs[m.provider || 'ollama'] = 1; });
+      var both = Object.keys(provs).length > 1;
       var lastProv = null;
       chat.forEach(function (m) {
         // With both providers on, a small heading before each provider's models.
-        if (both && m.provider !== lastProv) { list.appendChild(el('div', 'model-msg model-group', m.provider === 'lmstudio' ? 'LM Studio' : 'Ollama')); lastProv = m.provider; }
+        if (both && m.provider !== lastProv) { list.appendChild(el('div', 'model-msg model-group', NAMES[m.provider] || 'Ollama')); lastProv = m.provider; }
         var b = el('button', 'model-item' + (same(m.name, cur) ? ' on' : ''));
         b.type = 'button';
         b.setAttribute('role', 'menuitemradio');
@@ -72,7 +75,7 @@
           : (typeof d.detail === 'string' ? d.detail : res.statusText));
       }
       box.dataset.current = name;
-      label.textContent = name.replace(/^lmstudio:/, '');
+      label.textContent = name.replace(/^(lmstudio|llamacpp):/, '');
       loaded = false;
       box.open = false;
       // The Settings page holds the old value in its form: reload it so a later Save keeps this one.

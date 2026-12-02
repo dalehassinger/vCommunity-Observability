@@ -28,7 +28,7 @@
     fetch('/ui/models', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
       var cur = model.dataset.current, found = !cur;
       (d.models || []).filter(function (m) { return m.kind === 'chat'; }).forEach(function (m) {
-        var o = el('option', null, (m.label || m.name) + (m.provider === 'lmstudio' ? ' · LM Studio' : '') + ((m.capabilities || []).indexOf('tools') < 0 ? ' (no tools)' : ''));
+        var o = el('option', null, (m.label || m.name) + (m.provider === 'lmstudio' ? ' · LM Studio' : m.provider === 'llamacpp' ? ' · llama.cpp' : '') + ((m.capabilities || []).indexOf('tools') < 0 ? ' (no tools)' : ''));
         o.value = m.name;
         if (m.name === cur) { o.selected = true; found = true; }
         model.appendChild(o);

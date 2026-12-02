@@ -1,0 +1,7 @@
+# Namespace for the vco-images pipeline, its tasks and runs.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vco-ci
+  labels:
+    app.kubernetes.io/part-of: vcommunity-observability
