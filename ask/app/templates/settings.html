@@ -120,6 +120,10 @@
       <div class="field"><label for="s-think">Show model thinking{% if 'think' in overridden %}<span class="override">saved</span>{% endif %}</label>
         <div><label class="switch"><input type="checkbox" role="switch" id="s-think" data-key="think" {{ 'checked' if settings.think else '' }}><span></span>On</label>
           <div class="hint">For thinking models (Qwen 3.x and others): slower, but the reasoning is shown above the answer.</div></div></div>
+      <div class="field"><label for="s-show_timer">Prompt timer{% if 'show_timer' in overridden %}<span class="override">saved</span>{% endif %}</label>
+        <div><label class="switch"><input type="checkbox" role="switch" id="s-show_timer" data-key="show_timer" {{ 'checked' if settings.show_timer else '' }}><span></span>On</label>
+          <div class="hint">A live clock under the answer from the moment you send a prompt until the answer is done. Then the answer shows the model, the <b>total time</b> and the <b>time to the first word</b>,
+            so you can ask the same prompt with different models and compare. The times are saved with each answer, show again in old chats and go to the activity log (Logs module) with every answer. Off shows only the model, its writing time and tokens/s as before.</div></div></div>
       <div class="field"><label for="s-keep_alive">Keep model loaded{% if 'keep_alive' in overridden %}<span class="override">saved</span>{% endif %}</label>
         <div><input type="text" id="s-keep_alive" data-key="keep_alive" value="{{ settings.keep_alive }}"><div class="hint">How long Ollama keeps the models in memory after a question, e.g. 10m, 1h, 0. LM Studio gets it as its idle time-to-live (from 1 second; 0 leaves LM Studio's own setting).</div></div></div>
     </div>

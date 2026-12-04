@@ -278,24 +278,35 @@ def tool(cfg: dict[str, Any], chat_id: str, card: dict[str, Any]) -> None:
          severity=4 if status_ in ("error", "refused") else None)
 
 
+def _s(v: Any) -> str | None:
+    return None if v is None else f"{v} s"
+
+
 def finish(cfg: dict[str, Any], chat_id: str, model: str, thinking: str, content: str,
            stats: dict[str, Any], finished: bool) -> None:
     sd = {"chat": chat_id, "model": model}
     if thinking and cfg.get("activity_log_thinking", True):
         emit(cfg, "thinking", thinking, {**sd, "chars": len(thinking)},
              head=f"Model thinking in chat {chat_id} ({len(thinking):,} characters)")
-    nums = {"seconds": stats.get("seconds"), "tokens": stats.get("tokens"), "tok_per_s": stats.get("tok_per_s"),
+    # Prompt timer results: total time (question in to answer done), time to the model's first
+    # output and the search time, in seconds, so the same prompt can be compared across models.
+    secs = lambda k: round(stats[k] / 1000, 1) if isinstance(stats.get(k), (int, float)) else None  # noqa: E731
+    nums = {"seconds": stats.get("seconds"), "total_s": secs("total_ms"), "first_token_s": secs("first_token_ms"),
+            "retrieval_s": secs("retrieval_ms"), "tokens": stats.get("tokens"), "tok_per_s": stats.get("tok_per_s"),
             "prompt_tokens": stats.get("prompt_tokens"), "tool_calls": stats.get("tool_calls"),
             "chars": len(content or "")}
+    took = f" after {nums['total_s']} s" if nums["total_s"] is not None else ""
     if stats.get("error"):
-        emit(cfg, "error", str(stats["error"]), {**sd, **nums}, head=f"Answer failed in chat {chat_id}")
+        emit(cfg, "error", str(stats["error"]), {**sd, **nums}, head=f"Answer failed in chat {chat_id}{took} ({model})")
         return
     if not finished:
         emit(cfg, "stopped", _short(content, 400) if content else "", {**sd, **nums},
-             head=f"Answer stopped in chat {chat_id} before it finished (the reader closed the page or pressed Stop)")
+             head=f"Answer stopped in chat {chat_id}{took} before it finished (the reader closed the page or pressed Stop)")
         return
-    extra = ", ".join(f"{k} {v}" for k, v in (("seconds", nums["seconds"]), ("tokens", nums["tokens"]),
-                                                  ("tok/s", nums["tok_per_s"])) if v is not None)
+    extra = ", ".join(f"{k} {v}" for k, v in (("model", model), ("total", _s(nums["total_s"])),
+                                                  ("first word", _s(nums["first_token_s"])),
+                                                  ("search", _s(nums["retrieval_s"])),
+                                                  ("tokens", nums["tokens"]), ("tok/s", nums["tok_per_s"])) if v is not None)
     head = f"Answer in chat {chat_id} ({extra or 'done'})"
     body = content if cfg.get("activity_log_answers", True) else f"{len(content or ''):,} characters (answer text is not sent)"
     emit(cfg, "answer", body, {**sd, **nums}, head=head)

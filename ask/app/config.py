@@ -73,6 +73,9 @@ SETTINGS: dict[str, dict[str, Any]] = {
     # How many chats the sidebar's Recent chats list shows (1-200).
     "recent_chats":     {"default": 10, "env": "ASK_RECENT_CHATS", "type": "int"},
     "keep_alive":       {"default": "10m", "type": "str"},
+    # Prompt timer: a live clock while an answer is written, then the total time and the model
+    # under the answer (to compare the same prompt across models).
+    "show_timer":       {"default": True, "env": "ASK_SHOW_TIMER", "type": "bool"},
     "system_prompt":    {"default": DEFAULT_SYSTEM_PROMPT, "type": "text"},
     # "No sources (just the model)": no search, this prompt instead of the sources rules.
     "plain_system_prompt": {"default": PLAIN_SYSTEM_PROMPT, "type": "text"},

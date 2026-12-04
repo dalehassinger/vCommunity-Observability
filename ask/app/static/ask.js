@@ -771,12 +771,38 @@
     }
   }
 
+  // Prompt timer (Settings → Prompt timer): seconds as "8.4 s", a minute or more as "2 m 05 s".
+  function fmtTime(ms) {
+    var s = ms / 1000;
+    if (s < 60) return s.toFixed(1) + ' s';
+    var m = Math.floor(s / 60), r = Math.floor(s % 60);
+    return m + ' m ' + (r < 10 ? '0' : '') + r + ' s';
+  }
+  var CLOCK = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.6V8l2.3 1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  function timerEl(cls, label, title) {
+    var t = el('span', 'prompt-timer' + (cls ? ' ' + cls : ''));
+    t.innerHTML = CLOCK;
+    t.appendChild(el('span', 'prompt-timer-text', label));
+    if (title) t.title = title;
+    return t;
+  }
+
   function statsLine(container, m) {
     container.innerHTML = '';
     var parts = [];
-    if (m.model) parts.push(m.model);
     var st = m.stats || {};
-    if (st.seconds != null) parts.push(st.seconds + ' s');
+    var timed = window.ASK.timer && st.total_ms != null;
+    if (timed) {
+      // The final time, first, so the same prompt can be compared across models at a glance.
+      var lead = st.error ? 'Failed after ' : st.stopped ? 'Stopped after ' : 'Total ';
+      container.appendChild(timerEl(st.error || st.stopped ? 'ended' : 'done', lead + fmtTime(st.total_ms) + (m.model ? ' · ' + m.model : ''),
+        'From sending the prompt to the end of the answer (search, tools and the model)'));
+      if (st.first_token_ms != null) parts.push('first word ' + fmtTime(st.first_token_ms));
+      if (st.retrieval_ms != null && st.retrieval_ms >= 100) parts.push('search ' + fmtTime(st.retrieval_ms));
+    } else {
+      if (m.model) parts.push(m.model);
+      if (st.seconds != null) parts.push(st.seconds + ' s');
+    }
     if (st.tok_per_s) parts.push(st.tok_per_s + ' tokens/s');
     var rt = st.retrieval;
     if (rt && rt.reserved) {
@@ -792,13 +818,14 @@
       parts.push((bits.length ? bits.join(', ') : 'no paid web calls') + ' · $' + (web.cost < 0.01 && web.cost > 0 ? web.cost.toFixed(3) : web.cost.toFixed(2)) +
         (web.failed ? ' (' + web.failed + ' failed)' : ''));
     }
-    container.appendChild(el('span', null, parts.join(' · ')));
+    if (parts.length) container.appendChild(el('span', null, parts.join(' · ')));
     if (web && web.budget) {
       var b = web.budget, warn = el('span', 'stats-budget' + (b.stopped ? ' stopped' : ''),
         b.stopped ? 'Monthly web budget used up: no web calls until next month' : 'Monthly web budget ' + Math.round(b.used * 100) + ' % used');
       warn.title = '$' + b.spent.toFixed(2) + ' of $' + b.limit.toFixed(2) + ' (Settings → Web)';
       container.appendChild(warn);
     }
+    if (!m.content) return;   // a failed or empty answer: nothing to copy or save
     var copy = el('button', 'link-btn', 'Copy answer');
     copy.type = 'button';
     copy.onclick = function () { copyText(m.content || '').then(function () { flash(copy, 'Copy answer'); }, function () {}); };
@@ -983,6 +1010,20 @@
     busy(true);
     controller = new AbortController();
     var content = '', thinking = '', meta = {}, pending = false, isNew = !chatId;
+    // Prompt timer: a live clock under the answer until it is done (the final, saved time then
+    // replaces it in the stats line).
+    var started = performance.now(), clock = 0, clockModel = run.model || window.ASK.model || '';
+    function tick() {
+      var t = a.stats.querySelector('.prompt-timer.live .prompt-timer-text');
+      if (t) t.textContent = fmtTime(performance.now() - started) + (clockModel ? ' · ' + clockModel : '');
+    }
+    function stopClock() { if (clock) { clearInterval(clock); clock = 0; } }
+    if (window.ASK.timer) {
+      a.stats.appendChild(timerEl('live', '', 'Time since the prompt was sent'));
+      a.stats.querySelector('.prompt-timer').setAttribute('role', 'timer');
+      tick();
+      clock = setInterval(tick, 100);
+    }
     // Streaming render: at most every 100 ms, only the last (unfinished) block of markdown is
     // parsed again (see streamer); the whole answer is parsed once when it is done. The scroll
     // happens in the same frame as the render.
@@ -1035,6 +1076,7 @@
           var payload = data ? JSON.parse(data) : null;
           if (ev === 'meta') {
             meta = payload;
+            if (payload.model) { clockModel = payload.model; tick(); }
             if (isNew && payload.chat_id) {
               chatId = payload.chat_id;
               history.replaceState(null, '', '/chat/' + chatId);
@@ -1087,6 +1129,7 @@
             content += payload;
             schedulePaint();
           } else if (ev === 'done') {
+            stopClock();
             paint(true);
             statsLine(a.stats, { model: payload.model, stats: payload.stats, content: content });
           } else if (ev === 'error') {
@@ -1095,21 +1138,28 @@
             a.row.classList.add('failed');
             a.text.innerHTML = '';
             a.text.appendChild(el('div', 'alert alert-danger', payload.message));
+            stopClock();
+            if (window.ASK.timer) statsLine(a.stats, { model: payload.model || clockModel, stats: { error: payload.message, total_ms: payload.total_ms != null ? payload.total_ms : performance.now() - started } });
+            else a.stats.innerHTML = '';
           }
         }
         if (!pending) scrollDown();   // a pending render scrolls when it paints
       }
     } catch (e) {
+      stopClock();
       if (e.name === 'AbortError') {
         paint(true);
-        a.stats.textContent = 'Stopped';
+        if (window.ASK.timer) statsLine(a.stats, { model: clockModel, stats: { stopped: true, total_ms: performance.now() - started }, content: content });
+        else a.stats.textContent = 'Stopped';
       } else {
         cancelPaint();
+        a.stats.innerHTML = '';
         a.row.classList.add('failed');
         a.text.innerHTML = '';
         a.text.appendChild(el('div', 'alert alert-danger', 'Request failed: ' + e.message));
       }
     } finally {
+      stopClock();
       controller = null;
       a.text.setAttribute('aria-busy', 'false');
       busy(false);

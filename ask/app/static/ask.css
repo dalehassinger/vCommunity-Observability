@@ -160,6 +160,16 @@ a.cite:hover { background: var(--primary); color: #fff; text-decoration: none; }
 .think-text { white-space: pre-wrap; padding: 8px 10px; margin-top: 6px; background: var(--surface-2); border-radius: 3px; max-height: 260px; overflow-y: auto; }
 .answer-stats { display: flex; gap: 14px; align-items: center; margin-top: 10px; font-size: 12px; color: var(--subtle); }
 .answer-stats:empty { display: none; }
+/* Prompt timer (Settings → Prompt timer): live clock while answering, then the total time + model. */
+.prompt-timer { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid var(--border); font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+.prompt-timer svg { flex: none; opacity: .75; }
+.prompt-timer.live { color: var(--primary); border-color: currentColor; }
+.prompt-timer.live svg { animation: prompt-timer-spin 2s linear infinite; }
+.prompt-timer.done { font-weight: 600; }
+.prompt-timer.ended { color: var(--subtle); }
+@keyframes prompt-timer-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .prompt-timer.live svg { animation: none; } }
 
 .typing { display: inline-flex; gap: 4px; vertical-align: middle; }
 .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); opacity: .6;

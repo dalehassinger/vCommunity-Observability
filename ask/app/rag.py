@@ -632,6 +632,9 @@ def answer_stream(db: DB, cfg: dict[str, Any], chat_id: str, question: str,
             for obj in olla.chat_stream(model, msgs, options=options, think=cfg["think"], keep_alive=cfg["keep_alive"],
                                         tools=mcp_tools if rnd < rounds else None):
                 msg = obj.get("message") or {}
+                if (msg.get("thinking") or msg.get("content")) and "first_token_ms" not in stats:
+                    # Prompt timer: time to the model's first output (thinking or answer).
+                    stats["first_token_ms"] = int((time.time() - t0) * 1000)
                 if msg.get("thinking"):
                     thinking += msg["thinking"]
                     yield sse("thinking", msg["thinking"])
@@ -690,13 +693,18 @@ def answer_stream(db: DB, cfg: dict[str, Any], chat_id: str, question: str,
                 log.exception("report failed")
                 stats["report_error"] = str(e)
         finished = True
+        # Prompt timer: the whole answer, from the question arriving to the last step (search,
+        # tool calls, model turns, report), saved with the answer so reloaded chats show it.
+        stats["total_ms"] = int((time.time() - t0) * 1000)
         yield sse("done", {"stats": stats, "model": model})
     except OllamaError as e:
         content = content or ""
-        stats = {"error": str(e)}
-        yield sse("error", {"message": str(e), "chat_id": chat_id})
+        stats = {"error": str(e), "total_ms": int((time.time() - t0) * 1000)}
+        yield sse("error", {"message": str(e), "chat_id": chat_id, "total_ms": stats["total_ms"], "model": model})
     finally:
         # Saved even when the browser stops the stream half way.
+        if not finished and not stats.get("error"):
+            stats = {**stats, "total_ms": int((time.time() - t0) * 1000), "stopped": True}
         if content or stats.get("error"):
             db.add_message(chat_id, "assistant", content or f"_{stats.get('error')}_", thinking=thinking,
                            sources=cards, model=model, stats=stats)

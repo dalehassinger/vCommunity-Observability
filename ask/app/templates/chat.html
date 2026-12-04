@@ -93,7 +93,8 @@
     chatId: {{ (chat.id if chat else "") | tojson }},
     messages: {{ messages | tojson }},
     model: {{ settings.chat_model | tojson }},
-    notes: {{ 'true' if (settings.notes_enabled and settings.agent_url) else 'false' }}
+    notes: {{ 'true' if (settings.notes_enabled and settings.agent_url) else 'false' }},
+    timer: {{ 'true' if settings.show_timer else 'false' }}
   };
 </script>
 <script defer src="/shared/vendor/marked/marked.umd.js?v={{ asset_v }}"></script>
