@@ -34,6 +34,30 @@
   </div>
 </div>
 
+<div class="card" id="local-folders" style="margin-bottom:16px">
+  <div class="card-header">Local folders</div>
+  <div class="card-block">
+    <p class="subtle" style="margin-top:0">Folders of this computer that Ask can read. Any folder inside one of them can be used by a
+      source: pick it with <b>Browse</b> on <a href="/sources">Knowledge sources</a>, or type its path on this computer
+      (Ask turns it into the path inside the container). All are read-only.</p>
+    <div class="eval-table-wrap"><table class="datagrid">
+      <thead><tr><th>Folder</th><th>Path on this computer</th><th>In the container</th><th>Status</th><th>Set by</th></tr></thead>
+      <tbody>
+      {% for r in local_folders %}
+        <tr><td>{{ r.label }}</td><td><code>{{ r.host or '-' }}</code></td><td><code>{{ r.container }}</code></td>
+          <td>{% if r.exists %}<span class="badge badge-success" style="margin:0">available</span>{% else %}<span class="badge badge-warn" style="margin:0">not mounted</span>{% endif %}</td>
+          <td><code>{{ r.setting }}</code></td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    <div class="hint">To share another folder, add it to <code>.env</code> as <code>ASK_SHARE_1</code> to <code>ASK_SHARE_4</code>
+      (full path, in quotes when it has spaces; <code>~</code> doesn't work there), then run <code>docker compose up -d vco-ask</code>.
+      A container can't add folders on its own, so this is the one step outside the UI.
+      Share a folder high enough (for example <code>{{ (host_home or '/Users/you') ~ '/Documents' }}</code>) and every folder inside it can be picked here.
+      {% if host_home %}Paths starting with <code>~/</code> in a source mean <code>{{ host_home }}</code>.{% endif %}</div>
+  </div>
+</div>
+
 <div class="card" id="eval" style="margin-bottom:16px">
   <div class="card-header">Answer quality test</div>
   <div class="card-block">
@@ -161,6 +185,16 @@
       <div class="field"><label for="s-notes_folder">Notes folder{% if 'notes_folder' in overridden %}<span class="override">saved</span>{% endif %}</label>
         <div><input type="text" id="s-notes_folder" data-key="notes_folder" value="{{ settings.notes_folder }}" placeholder="vCommunity Ask">
           <div class="hint">The folder in Notes (default account) the notes go in. It is made when missing.</div></div></div>
+      <div class="field"><label for="s-obsidian_enabled">Obsidian{% if 'obsidian_enabled' in overridden %}<span class="override">saved</span>{% endif %}</label>
+        <div><label class="switch"><input type="checkbox" role="switch" id="s-obsidian_enabled" data-key="obsidian_enabled" {{ 'checked' if settings.obsidian_enabled else '' }}><span></span>On</label>
+          <div class="hint">A <b>Save to Obsidian</b> button under every answer, and <b>Obsidian</b> as a way to deliver <a href="/schedules">scheduled prompts</a>. Each answer becomes a new Markdown note; Ask never changes or overwrites a note that is there.
+          {% if not obsidian_ready %}<b>Not set up:</b> set <code>OBSIDIAN_VAULT</code> in <code>.env</code> and run <code>docker compose up -d</code>.{% endif %}</div></div></div>
+      <div class="field"><label for="s-obsidian_path">Obsidian notes folder{% if 'obsidian_path' in overridden %}<span class="override">saved</span>{% endif %}</label>
+        <div><input type="text" id="s-obsidian_path" data-key="obsidian_path" value="{{ settings.obsidian_path }}" placeholder="{{ obsidian_default or '<vault>/Notes' }}">
+          <div class="hint">Full path on the Mac of the folder notes are saved in (made when missing). Empty = <code>{{ obsidian_default or '<vault>/Notes' }}</code>. It must be inside <code>{{ obsidian_root or 'OBSIDIAN_VAULT' }}</code>, the only folder Ask may write to (change that with <code>OBSIDIAN_WRITE_ROOT</code> in <code>.env</code>).</div></div></div>
+      <div class="field"><label for="s-obsidian_vault">Obsidian vault name{% if 'obsidian_vault' in overridden %}<span class="override">saved</span>{% endif %}</label>
+        <div><input type="text" id="s-obsidian_vault" data-key="obsidian_vault" value="{{ settings.obsidian_vault }}" placeholder="{{ obsidian_vault_auto or 'from OBSIDIAN_VAULT' }}">
+          <div class="hint">Only for the <b>Open in Obsidian</b> link shown after saving. Empty = the last folder name of <code>OBSIDIAN_VAULT</code>.</div></div></div>
       <div class="field"><label for="s-observability_url">Observability URL{% if 'observability_url' in overridden %}<span class="override">saved</span>{% endif %}</label>
         <div><input type="text" id="s-observability_url" data-key="observability_url" value="{{ settings.observability_url }}" placeholder="http://localhost:8080">
           <div class="hint">Adds a sidebar link back to the vCommunity-Observability dashboards.</div></div></div>

@@ -171,7 +171,8 @@ def pick_files(opts: dict[str, Any], upload_dir: Path) -> list[Path]:
         return []  # nothing uploaded yet
     if not folder.is_dir():
         raise SystemExit(f"Folder {folder} not found. For the dashboards' exports, check that docker-compose.yml "
-                         "mounts ./exports:/exports:ro on vco-ask.")
+                         "mounts ./exports:/exports:ro on vco-ask. For a folder on your computer, pick a shared one with Browse "
+                         "(Settings -> Local folders; add more as ASK_SHARE_1..4 in .env).")
     files = [p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in (".xlsx", ".csv")
              and not p.name.startswith(("~$", "."))
              and any(fnmatch.fnmatch(p.name, pat) for pat in patterns)]

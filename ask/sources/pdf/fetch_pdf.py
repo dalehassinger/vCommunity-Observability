@@ -186,7 +186,10 @@ def main() -> int:
         if location == "upload":
             files: list[Path] = []
         else:
-            raise SystemExit(f"Folder {root} does not exist in the container (mount it, e.g. ./ask-knowledge -> /knowledge)")
+            raise SystemExit(f"Folder {root} does not exist in the container. Ask can only read folders shared with it "
+                             "(Settings -> Local folders; pick one with Browse). For a folder on your computer that isn't shared, "
+                             "add it as ASK_SHARE_1..4 in .env and run docker compose up -d vco-ask, or copy the files into "
+                             "./ask-knowledge/<name> and use /knowledge/<name>.")
     else:
         files = sorted({p for pat in patterns for p in root.glob(pat)
                         if p.is_file() and p.suffix.lower() == ".pdf" and not p.name.startswith(".")})

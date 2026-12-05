@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 import yaml
 
-from . import control
+from . import control, hostfolders
 from .db import DB, IndexReset
 from . import llm
 from .ollama import OllamaError
@@ -239,7 +239,11 @@ class Indexer:
         self.db.set_state(name, progress="fetching")
         work = self.workdir(name)
         work.mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, "ASK_SOURCE_OPTIONS": json.dumps(src["options"]),
+        options = dict(src["options"] or {})
+        # A path on the computer (or ~/...) under a shared folder -> its path inside the container.
+        if isinstance(options.get("path"), str) and options["path"].strip():
+            options["path"] = hostfolders.to_container(options["path"])
+        env = {**os.environ, "ASK_SOURCE_OPTIONS": json.dumps(options),
                "ASK_SOURCE_WORKDIR": str(work), "ASK_SOURCE_NAME": name,
                "ASK_SOURCE_UPLOAD_DIR": str(self.upload_dir(name)),
                "ASK_SOURCE_STATE": json.dumps({} if full else prev["state"])}

@@ -847,6 +847,31 @@
       };
       container.appendChild(note);
     }
+    if (window.ASK.obsidian && m.content) {
+      // "Save to Obsidian": a new .md note in the Obsidian vault's notes folder (OBSIDIAN_NOTES_DIR).
+      var obs = el('button', 'link-btn', 'Save to Obsidian');
+      obs.type = 'button';
+      obs.title = 'A new Markdown note in your Obsidian vault (Settings > Obsidian notes folder)';
+      obs.onclick = function () {
+        var row = container.closest('.msg'), q = row && row.previousElementSibling;
+        var question = q && q.classList.contains('user') ? (q.querySelector('.bubble') || q).textContent : '';
+        obs.disabled = true; obs.textContent = 'Saving…';
+        fetch('/ui/obsidian', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ question: question, answer: m.content, chat_id: chatId }) })
+          .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || r.statusText); return d; }); })
+          .then(function (d) {
+            obs.textContent = 'Saved to Obsidian'; obs.title = d.result || '';
+            setTimeout(function () { obs.textContent = 'Save to Obsidian'; obs.disabled = false; }, 2500);
+            if (d.open && !container.querySelector('.obsidian-open')) {
+              // Opens the note in the Obsidian app (obsidian:// link).
+              var a = el('a', 'link-btn obsidian-open', 'Open in Obsidian');
+              a.href = d.open; a.title = d.path || '';
+              obs.after(a);
+            }
+          }, function (e) { obs.textContent = 'Save to Obsidian'; obs.disabled = false; vcoAlert('Not saved to Obsidian: ' + e.message); });
+      };
+      container.appendChild(obs);
+    }
   }
 
   // This chat's questions, oldest first, for Up / Down arrow recall in the box.

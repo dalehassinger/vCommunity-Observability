@@ -22,8 +22,9 @@ options:
     hint: "upload = PDFs you upload on this page. folder = a folder inside the container, such as /knowledge (compose mounts ./ask-knowledge there read-only)."
   - key: path
     label: Folder
+    type: folder
     default: /knowledge
-    hint: "Only for 'folder'."
+    hint: "Only for 'folder'. Browse picks a shared folder of this computer (Settings -> Local folders); /knowledge is ./ask-knowledge."
   - key: pattern
     label: File names (globs)
     type: list

@@ -193,6 +193,29 @@ main.content:has(> .mac-sources) { background: #f2f2f7; }
 .mac-sources .editor-dialog #editor-save { order: 1; }
 .mac-sources .sched-when select, .mac-sources .sched-when input { border-radius: 7px; }
 
+/* Folder field + Browse, and the folder picker sheet */
+.mac-sources .folder-input { display: flex; gap: 6px; align-items: center; }
+.mac-sources .folder-input input { flex: 1; min-width: 0; }
+.mac-sources .folder-input .btn { white-space: nowrap; font-size: 12px; padding: 4px 11px; min-height: 26px; }
+.mac-sources .folder-dialog { width: min(640px, calc(100vw - 32px)); }
+.mac-sources .fp-bar { display: flex; gap: 6px; align-items: center; margin-bottom: 10px; }
+.mac-sources .fp-bar .btn { font-size: 12px; padding: 4px 11px; min-height: 26px; }
+.mac-sources .fp-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
+  font-size: 12px; color: var(--m-sub); background: none; }
+.mac-sources .fp-list { list-style: none; margin: 0; padding: 0; max-height: min(50vh, 380px); overflow-y: auto;
+  border: .5px solid var(--m-sep); border-radius: 10px; background: var(--m-field-bg, transparent); }
+.mac-sources .fp-list li + li { border-top: .5px solid var(--m-sep); }
+.mac-sources .fp-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 7px 12px;
+  border: 0; background: none; color: var(--m-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.mac-sources .fp-item::before { content: none; }
+.mac-sources .fp-name::before { content: "\1F4C1\FE0E  "; color: var(--m-accent); }
+.mac-sources .fp-item:hover, .mac-sources .fp-item:focus-visible { background: var(--m-badge-bg); }
+.mac-sources .fp-item.off { opacity: .55; cursor: default; }
+.mac-sources .fp-sub { font-size: 11.5px; color: var(--m-sub); word-break: break-all; }
+.mac-sources .fp-empty { padding: 10px 12px; font-size: 12.5px; color: var(--m-sub); }
+.mac-sources .folder-dialog .hint { margin-top: 8px; font-size: 12px; }
+.mac-sources .fp-hidden { display: flex; gap: 6px; align-items: center; font-size: 12.5px; margin-top: 8px; color: var(--m-sub); }
+
 @media (max-width: 640px) {
   .mac-sources .source-grid { grid-template-columns: 1fr; }
   .mac-sources .page-head h1 { font-size: 24px; }

@@ -128,6 +128,25 @@
     </div>
   </form>
 </dialog>
+
+<dialog class="editor-dialog folder-dialog" id="folder-picker" aria-labelledby="fp-title">
+  <form method="dialog">
+    <h3 id="fp-title">Choose a folder</h3>
+    <div class="fp-bar">
+      <button class="btn btn-outline" type="button" id="fp-up" aria-label="Up one folder">&lsaquo; Up</button>
+      <button class="btn btn-outline" type="button" id="fp-roots">Shared folders</button>
+      <code id="fp-path" class="fp-path"></code>
+    </div>
+    <ul class="fp-list" id="fp-list" aria-label="Folders"></ul>
+    <div class="hint" id="fp-info"></div>
+    <label class="fp-hidden"><input type="checkbox" id="fp-hidden"> Show hidden folders</label>
+    <div class="form-actions card-actions">
+      <span class="form-msg" id="fp-msg"></span>
+      <button class="btn btn-outline" type="button" id="fp-cancel">Cancel</button>
+      <button class="btn btn-primary" type="button" id="fp-use" disabled>Use this folder</button>
+    </div>
+  </form>
+</dialog>
 </div>
 {% endblock %}
 {% block scripts %}
@@ -243,11 +262,81 @@
         input = document.createElement('input'); input.type = 'text'; input.value = v;
       }
       input.id = 'o-' + o.key; input.dataset.key = o.key;
-      box.appendChild(input);
+      if (o.type === 'folder') {
+        // A folder on this computer: typed, or picked from the shared local folders.
+        var wrap = document.createElement('div'); wrap.className = 'folder-input';
+        var pick = document.createElement('button'); pick.type = 'button'; pick.className = 'btn btn-outline';
+        pick.textContent = 'Browse\u2026';
+        pick.onclick = (function (inp) { return function () { openPicker(inp); }; })(input);
+        wrap.appendChild(input); wrap.appendChild(pick); box.appendChild(wrap);
+      } else {
+        box.appendChild(input);
+      }
       if (o.hint) { var h = document.createElement('div'); h.className = 'hint'; h.textContent = o.hint; box.appendChild(h); }
       row.appendChild(lab); row.appendChild(box); fOpts.appendChild(row);
     });
   }
+  // Folder picker: the shared local folders (Settings -> Local folders) and their sub-folders.
+  // Lists folder names on the computer, so it needs the API token like the other changes here.
+  var fp = document.getElementById('folder-picker'), fpList = document.getElementById('fp-list'),
+      fpPath = document.getElementById('fp-path'), fpInfo = document.getElementById('fp-info'),
+      fpMsg = document.getElementById('fp-msg'), fpUse = document.getElementById('fp-use'),
+      fpUp = document.getElementById('fp-up'), fpHidden = document.getElementById('fp-hidden');
+  var fpTarget = null, fpCur = null;
+  var KIND_NAMES = { md: 'Markdown', pdf: 'PDF', spec: 'JSON / YAML', sheet: 'spreadsheet' };
+  function fpItem(text, sub, onClick, off) {
+    var li = document.createElement('li'), b = document.createElement('button');
+    b.type = 'button'; b.className = 'fp-item' + (off ? ' off' : '');
+    var t = document.createElement('span'); t.className = 'fp-name'; t.textContent = text; b.appendChild(t);
+    if (sub) { var s = document.createElement('span'); s.className = 'fp-sub'; s.textContent = sub; b.appendChild(s); }
+    b.onclick = onClick; li.appendChild(b); return li;
+  }
+  async function fpLoad(path, fallback) {
+    fpMsg.textContent = ''; fpMsg.className = 'form-msg';
+    var res, d = {};
+    try {
+      res = await fetch('/ui/folders?path=' + encodeURIComponent(path || '') + (fpHidden.checked ? '&hidden=true' : ''),
+        { cache: 'no-store', headers: { 'X-API-Key': AskAdmin.token() } });
+      try { d = await res.json(); } catch (e) {}
+    } catch (e) { d = { detail: e.message }; }
+    if (!res || !res.ok) {
+      fpMsg.textContent = d.detail || 'Could not list folders'; fpMsg.className = 'form-msg bad';
+      if (fallback && path) return fpLoad('', false);
+      return;
+    }
+    fpCur = d; fpList.innerHTML = '';
+    if (!d.path) {
+      fpPath.textContent = 'Shared folders'; fpUp.disabled = true; fpUse.disabled = true;
+      d.roots.forEach(function (r) {
+        fpList.appendChild(fpItem(r.label, r.path + (r.exists ? '' : '  (not mounted: recreate the container)'),
+          function () { if (r.exists) fpLoad(r.path); }, !r.exists));
+      });
+      fpInfo.textContent = 'To share another folder of this computer, add it as ASK_SHARE_1..4 in .env and run docker compose up -d vco-ask (see Settings \u2192 Local folders).';
+      return;
+    }
+    fpPath.textContent = d.path; fpUp.disabled = false; fpUse.disabled = false;
+    d.dirs.forEach(function (x) { fpList.appendChild(fpItem(x.name, '', function () { fpLoad(x.path); })); });
+    if (!d.dirs.length) { var li = document.createElement('li'); li.className = 'fp-empty'; li.textContent = 'No sub-folders'; fpList.appendChild(li); }
+    var counts = Object.keys(d.files || {}).filter(function (k) { return d.files[k]; })
+      .map(function (k) { return d.files[k] + ' ' + KIND_NAMES[k]; });
+    fpInfo.textContent = 'In this folder: ' + (counts.length ? counts.join(', ') : 'no Markdown, PDF, spec or spreadsheet files') +
+      ' (sub-folders not counted).' + (d.truncated ? ' Only the first 1,000 folders are listed.' : '');
+  }
+  function openPicker(input) {
+    fpTarget = input; fpHidden.checked = false;
+    fp.showModal();
+    fpLoad(input.value.trim(), true);
+  }
+  fpUp.onclick = function () { if (fpCur && fpCur.path) fpLoad(fpCur.parent || ''); };
+  document.getElementById('fp-roots').onclick = function () { fpLoad(''); };
+  fpHidden.onchange = function () { fpLoad(fpCur ? fpCur.path : ''); };
+  document.getElementById('fp-cancel').onclick = function () { fp.close(); };
+  fpUse.onclick = function () {
+    if (!fpCur || !fpCur.path || !fpTarget) return;
+    fpTarget.value = fpCur.path; fpTarget.dispatchEvent(new Event('change', { bubbles: true }));
+    fp.close();
+  };
+
   // Re-sync: every N hours (counted from the last sync) or at a set day and time, like scheduled prompts.
   var FREQ_HINTS = {
     interval: '0 = never re-sync automatically; the source is only synced when you press Sync now. Otherwise at least 0.25 (15 minutes), counted from the end of the last sync.',

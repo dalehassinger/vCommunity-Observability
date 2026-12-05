@@ -180,7 +180,7 @@ Never commit `.env` or `config/config.yaml`; both are in `.gitignore`.
 The containers run as non-root users (`vco` uid 10001 and `ask` uid 10002), so they need folders they can write to.
 
 ```bash
-mkdir -p data exports extra-modules ask-data ask-knowledge ask-sources control
+mkdir -p data exports extra-modules ask-data ask-knowledge ask-obsidian ask-sources control
 chmod 777 control      # Apps on / off switches, written by both containers
 # Linux only: give the folders to the container users
 sudo chown -R 10001 data exports extra-modules
@@ -189,7 +189,7 @@ sudo chown -R 10002 ask-data
 ```
 
 ```powershell
-New-Item -ItemType Directory -Force data, exports, extra-modules, ask-data, ask-knowledge, ask-sources, control | Out-Null
+New-Item -ItemType Directory -Force data, exports, extra-modules, ask-data, ask-knowledge, ask-obsidian, ask-sources, control | Out-Null
 ```
 
 ### 4. Set up Ollama (for Ask)
@@ -245,7 +245,7 @@ Quick health checks: http://localhost:8080/api/core/health and http://localhost:
 1. Paste `ASK_API_TOKEN` into the token bar at the top (kept in that browser only).
 2. Open **Settings** and press **Test connection**. It should show the Ollama version and fill the model lists. Pick your chat model if it isn't the default.
 3. Open **Knowledge sources**. The example `isvara` source (a public GitHub repository of vSphere metric docs) starts syncing about 5 seconds after the first start, which needs internet. Indexing about 200 files takes a few minutes. Don't want it? Turn its switch off; deleting it isn't enough, because sources from `ask.yaml` are added back on the next start unless you use your own `ask.yaml` (see [Ask configuration](#ask-configuration)).
-4. **Add source** for your own GitHub markdown repository, local folder (copied into `./ask-knowledge`) or blog.
+4. **Add source** for your own GitHub markdown repository, local folder (copied into `./ask-knowledge`, or mounted like the [Obsidian vault](#local-folders-and-your-obsidian-vault)) or blog.
 5. Open **New chat** and ask one of the example questions.
 
 ### Try it with sample data without Docker
@@ -621,7 +621,7 @@ ASK_OLLAMA_URL=http://127.0.0.1:11434 uvicorn app.main:create_app --factory --po
 - **Save prompt** (with a bookmark mark) is always shown under each of your questions; it used to appear only when the mouse was over the question.
 - **Sources list folded on short screens:** on a phone or a screen less than 820 px tall (most laptops), the Sources list under the question box starts folded to its one-line summary, so the answer has room. **Show list** opens it; your own Hide / Show choice is remembered and wins.
 - Every code block in an answer has a **Copy** button at its top right (it also works on a plain `http://` address, where the browser's clipboard API is not allowed).
-- The footer shows the model, the time and tokens per second, **Copy answer** and **Save to Apple Notes** (see [Apple Notes](#apple-notes)). With **Show model thinking** on (Settings), thinking models show their reasoning above the answer.
+- The footer shows the model, the time and tokens per second, **Copy answer**, **Save to Apple Notes** (see [Apple Notes](#apple-notes)) and **Save to Obsidian** (see [Obsidian notes](#obsidian-notes)). With **Show model thinking** on (Settings), thinking models show their reasoning above the answer.
 - **Prompt timer** (Settings → **Prompt timer**, on by default): see [Prompt timer](#prompt-timer) below.
 
 #### Prompt timer
@@ -725,7 +725,7 @@ A prompt Ask answers on a schedule and emails to you, posts to your chat webhook
 | Prompt | Written exactly as you would type it in the chat. Words like *report* or *dashboard* make an HTML report when a spreadsheet source is picked |
 | Model | Empty uses the **Chat model** from Settings. Another model can be picked for this prompt only (web search and MCP tools need one that can call tools) |
 | Schedule | **Every day**, **Weekdays (Mon–Fri)**, **Every week** (day), **Every month** (day 1–28 or **last**) or **Every N hours**, at a time, in a time zone (default `America/New_York`, or `ASK_SCHEDULE_TZ`) |
-| Send to | **Email** (on by default), **Webhook** (off by default), **Apple Notes** (off by default: a new note on the Mac per run, see [Apple Notes](#apple-notes)), or any mix. Webhook posts the answer to a webhook set on **Log alerts → Notifications** in vCommunity Observability: pick **Default** or one of the **Named webhooks** (for example *daily*); **Send a test to the webhook** checks it right away. The list shows Send to as icons (envelope, webhook, note) |
+| Send to | **Email** (on by default), **Webhook** (off by default), **Apple Notes** (off by default: a new note on the Mac per run, see [Apple Notes](#apple-notes)), **Obsidian** (off by default: a new Markdown note in your vault per run, see [Obsidian notes](#obsidian-notes)), or any mix. Webhook posts the answer to a webhook set on **Log alerts → Notifications** in vCommunity Observability: pick **Default** or one of the **Named webhooks** (for example *daily*); **Send a test to the webhook** checks it right away. The list shows Send to as icons (envelope, webhook, note, Obsidian gem) |
 | Email to | Shown with Email on. One or more addresses, separated by commas (at most 20). **Send a test email** checks the mail path right away |
 | Sync the picked sources first | Starts a sync of each picked source and waits for it (up to 30 minutes) before asking |
 | Attach the HTML report | When the answer made a report or dashboard, the `.html` file is attached (up to 12 MB) |
@@ -1016,6 +1016,46 @@ A normal answer only sees the best few matching chunks (**Chunks to retrieve**, 
 - **Excerpts.** When room is left, up to 6 of the best matching chunks follow the catalog, so the model can also quote post text.
 - **In the chat.** The sources show an **All posts** card per source: posts, first and latest date, a bar per year, the frequent title words, and the full list of posts (**All 203 posts**, each opening the indexed post, with a link to the original). The answer's stats show `overview`.
 - Turn **Whole-source questions** off on the Settings page to send these questions through the normal search.
+
+### Local folders and your Obsidian vault
+
+Ask runs in a container, so it **cannot see your computer's folders** on its own. A container can't add folders while it runs, so `docker-compose.yml` shares a few folders with it **once**, read-only. After that, every folder *inside* a shared folder can be picked in the UI, with no more compose or `.env` edits.
+
+| Shared folder | Set in | Inside the container |
+| --- | --- | --- |
+| Up to four folders of your choice | `ASK_SHARE_1` .. `ASK_SHARE_4` in `.env` | `/host/1` .. `/host/4` |
+| Your Obsidian vault (or any one folder) | `OBSIDIAN_VAULT` in `.env` | `/obsidian` |
+| `./ask-knowledge` (in the repo) | always | `/knowledge` |
+| `./exports` (the dashboards' exports) | always | `/exports` |
+
+An unset `ASK_SHARE_n` or `OBSIDIAN_VAULT` mounts the empty `./ask-obsidian` folder (git-ignored) and isn't listed.
+
+**Settings → Local folders** lists the shared folders with their path on your computer, their path in the container, and whether each is mounted. **Knowledge sources → Add source** (or Edit) has a **Browse…** button next to every folder field (Markdown repository **Local folder**, PDF and API spec **Folder** with *Files from* = `folder`, Spreadsheet **Folder**). It opens the shared folders. Click into sub-folders, see how many Markdown, PDF, JSON / YAML and spreadsheet files each folder holds, and press **Use this folder**. Browsing lists folder names on your computer, so it needs the API token like the other changes on that page.
+
+You can also **type the path as it is on your computer**, such as `/Users/you/Documents/Runbooks` or `~/Documents/Runbooks`. The source keeps the path as you typed it, and Ask turns it into the path inside the container (`/host/1/Runbooks`) each time it syncs (`ask/app/hostfolders.py`, `to_container`). `~` means your home folder: compose passes `${HOME}` to the container as `ASK_HOST_HOME`. Container paths such as `/knowledge/<name>` still work as before.
+
+**Set up the shared folders (once):**
+
+1. Add them to `.env`. Write full paths (Compose does not expand `~` there); quotes keep the spaces:
+   ```
+   ASK_SHARE_1="/Users/you/Documents"
+   ASK_SHARE_2="/Users/you/Library/Mobile Documents"
+   OBSIDIAN_VAULT="/Users/you/Library/Mobile Documents/iCloud~md~obsidian/Documents"
+   ```
+   Share folders high enough that the ones you want later are inside them. `~/Library/Mobile Documents` is iCloud Drive for all apps; `iCloud~md~obsidian/Documents` is Obsidian's iCloud folder, with one folder per vault.
+2. Recreate the container so the mounts are added (changing `.env` alone does nothing): `docker compose up -d vco-ask`.
+3. Check **Settings → Local folders**: each one should say **available**. Or run `docker exec vco-ask ls /host/1 /obsidian`.
+
+**Add your Obsidian vault as a source:** **Knowledge sources** → **Add source** → **Markdown repository**. Leave **Git repository URL** empty, press **Browse…** next to **Local folder** and pick the vault (or type `/obsidian`, or `/obsidian/<vault name>` for one vault), keep **Include** `**/*.md` and add `.obsidian/**` and `.trash/**` to **Exclude**. Then **Save and sync**.
+
+Notes:
+
+- All mounts are read-only (`:ro`): Ask never changes your files.
+- What a shared folder exposes: Ask can read every file inside it (a source only indexes what its include patterns match). Share only what you are happy for Ask to read. The repo's own `.env` holds secrets, but Ask already gets those through `env_file`.
+- iCloud may keep files **only in the cloud** to save space. Those aren't on disk, so the container can't read them. In Finder, right-click the folder → **Keep Downloaded** (macOS 15+) or **Download Now**.
+- Rancher Desktop and Docker Desktop share your home folder (`/Users/<you>`) with their VM by default, which includes `~/Documents` and `~/Library/Mobile Documents`. If a shared folder shows **not mounted** or is empty, check Rancher Desktop **Preferences → Virtual Machine → Volumes** (or Docker Desktop **Settings → Resources → File sharing**). If the picker says permission denied, give Rancher Desktop **Full Disk Access** in **System Settings → Privacy & Security** and restart it.
+- On Linux, share any folder the same way; it must be readable by the `ask` user (uid 10002).
+- Notes are indexed as plain Markdown: Obsidian `[[links]]` and any YAML front matter stay in the text as written (not turned into links or filter fields).
 
 ### Spreadsheets and data questions
 
@@ -1327,6 +1367,18 @@ Ask answers can become notes in the **Notes** app on your Mac (and, with iCloud,
 - Agent API: `POST /notes/create {"title", "html", "folder"}` (token as for the other agent calls). The body goes to `osascript` through a temporary file, so quotes and length are no problem. Raw HTML in an answer is shown as text, not run.
 - Tested with a stand-in agent and a stand-in `osascript` (`ask/tests/test_applenotes.py`); not yet run against the real Notes app.
 
+### Obsidian notes
+
+Ask answers can also become Markdown notes in your **Obsidian** vault. An Obsidian note is just a `.md` file, so Ask writes it straight into the vault folder: no host agent, no Obsidian plug-in, and it works the same on Linux and Windows Docker hosts.
+
+- **Save to Obsidian** under every answer, next to **Save to Apple Notes**. The note's file name is the question (characters Obsidian can't take, such as `/ : # [ ]`, become spaces). It has front matter (Obsidian *properties*: `created`, `source: vCommunity Ask`, `ask_link`, `question`, `tags: vcommunity-ask`), the question, the answer as Markdown (tables, lists, code and links stay as they are) and an **Open in vCommunity Ask** link. After saving, an **Open in Obsidian** link opens the new note in the Obsidian app (`obsidian://open`).
+- **Scheduled prompts:** switch on **Obsidian** under **Send to**, alone or with Email, Webhook and Apple Notes. Each run writes a note named *<schedule name>: <date>* (the `:` becomes a space) with the prompt, answer, sources and Ask link, plus a `schedule` property. A failure shows as *not sent* in the run history with the reason (*Obsidian not saved: ...*).
+- **Never overwrites:** a note that is already there is never changed. A second note with the same name is saved as *name 2*, *name 3*, ...
+- **Settings → Obsidian:** on or off (`obsidian_enabled`, `ASK_OBSIDIAN`, default on); **Obsidian notes folder** (`obsidian_path`, `ASK_OBSIDIAN_PATH`): the full Mac path of the folder notes go in, changeable any time and made when missing. Empty = `<OBSIDIAN_VAULT>/Notes`. A path without a leading `/` counts from the vault, and `~/` works. **Obsidian vault name** (`obsidian_vault`, `ASK_OBSIDIAN_VAULT`) is only used for the **Open in Obsidian** link; empty = the last folder name of `OBSIDIAN_VAULT` (for the iCloud vault that is *Documents*).
+- **Where Ask may write:** compose mounts exactly one folder writable, `OBSIDIAN_WRITE_ROOT` from `.env` at `/obsidian-rw` in `vco-ask`. Unset, it is `OBSIDIAN_VAULT` (the vault). The notes folder must be inside it; a path outside it, with `..`, or through a link that leads out is refused with a plain message. Everything else (the read-only `/obsidian` and `/host/1..4` mounts) stays read-only. To allow only one folder, set for example `OBSIDIAN_WRITE_ROOT="<vault>/Notes"` and run `docker compose up -d vco-ask`.
+- **Set up:** `OBSIDIAN_VAULT` in `.env` (see [Local folders and your Obsidian vault](#local-folders-and-your-obsidian-vault)), then `docker compose up -d vco-ask` once so the new writable mount is made. The button shows only when Obsidian is on and a vault is set. With iCloud, Obsidian on the iPhone and iPad sees the note after iCloud syncs.
+- Tests: `ask/tests/test_obsidian.py` (default folder, setting path, `~`, relative path, refused paths and links, never overwrite, `obsidian://` link) and `test_schedules.py` (`send_obsidian` delivery and failure). Not yet run on Rancher Desktop writing into the iCloud folder.
+
 ### Apple Reminders (MCP tools)
 
 `ask/agent/apple-mcp.py` is a small MCP server (Python, standard library only) that lets the model work with **Apple Reminders** lists, for example *Add milk, eggs and coffee to my Groceries list*. The host agent runs it on the Mac like your PowerShell MCP server, and it talks to Reminders with `osascript`.
@@ -1599,6 +1651,10 @@ Settings → **Monthly web budget (US$)** (`ASK_WEB_BUDGET`, default 0 = no budg
 | `ASK_OBSERVABILITY_URL` | Sidebar link to the dashboards |
 | `ASK_CONFIG`, `ASK_DATA_DIR`, `ASK_SHARED_DIR` | Config file, data folder, folder holding the shared `app.css` (set in the image) |
 | `ASK_GITHUB_TOKEN` (any name) | Read-only token for a private repository; put the variable's **name** in the source's "Token env var" |
+| `ASK_SHARE_1` .. `ASK_SHARE_4` | Folders of your computer shared read-only with Ask at `/host/1..4` (full paths). Every folder inside one can be picked with **Browse…** on Knowledge sources. See [Local folders](#local-folders-and-your-obsidian-vault) |
+| `OBSIDIAN_VAULT` | Your Obsidian vault (or any one folder), read-only at `/obsidian` |
+| `OBSIDIAN_WRITE_ROOT` | The only folder Ask may write to, at `/obsidian-rw`, for [Obsidian notes](#obsidian-notes). Default `OBSIDIAN_VAULT` |
+| `ASK_HOST_HOME` | Set by compose from `${HOME}`: what `~/` means in a source's folder |
 | `ASK_UPLOAD_MAX_MB` | Largest upload (spreadsheet, PDF or API spec) in MB (default 200). Raise it for large scanned PDFs |
 | `ASK_CHAT_EXAMPLES` | How many example question boxes an empty New chat shows (default 6, 0 hides them; the Settings page wins) |
 | `ASK_RECENT_CHATS` | How many chats the sidebar lists under Recent chats (default 10, 1 to 200; the Settings page wins) |
@@ -1609,6 +1665,9 @@ Settings → **Monthly web budget (US$)** (`ASK_WEB_BUDGET`, default 0 = no budg
 | `ASK_AGENT_URL` | Where Ask reaches the host agent (default `http://host.docker.internal:9101`) |
 | `ASK_NOTES` | `1` (default) shows **Save to Apple Notes** under answers and allows Apple Notes for scheduled prompts (needs the host agent 0.5.0+) |
 | `ASK_NOTES_FOLDER` | Notes folder for those notes (default `vCommunity Ask`, made when missing) |
+| `ASK_OBSIDIAN` | `1` (default) shows **Save to Obsidian** under answers and allows Obsidian for scheduled prompts (needs `OBSIDIAN_VAULT`) |
+| `ASK_OBSIDIAN_PATH` | Starting value of **Obsidian notes folder**: Mac path of the folder notes go in (default `<OBSIDIAN_VAULT>/Notes`) |
+| `ASK_OBSIDIAN_VAULT` | Vault name for the **Open in Obsidian** link (default the last folder name of `OBSIDIAN_VAULT`) |
 | `OLLAMA_API_KEY` | ollama.com API key for [Web search (Ollama)](#web-search-ollama). Secret: keep it in `.env` only |
 | `X_BEARER_TOKEN` | X API Bearer token for the [X posts](#x-posts-accounts) source. Secret: keep it in `.env` only |
 | `BRAVE_API_KEY` | Brave Search API key for [Web search (Brave)](#web-search-brave). Secret: keep it in `.env` only |
@@ -1650,7 +1709,7 @@ The script prints **one JSON object** to stdout (logs go to stderr; a non-zero e
 
 **Built-in plug-ins:**
 
-**`markdown-repo`.** Clones (`git clone --depth 1`) or pulls a repository, or reads a folder mounted at `/knowledge` (`./ask-knowledge`). Options: `repo_url`, `branch`, `path`, `include`/`exclude` globs (`**` crosses folders), `metadata` (`auto`, `isvara`, `none`), `web_url` (defaults to the GitHub blob URL) and `token_env`. With isvara metadata, the trailing `## Metadata` YAML block becomes `status`, `links`, `images` and filter fields and is **not** embedded, as the isvara README asks.
+**`markdown-repo`.** Clones (`git clone --depth 1`) or pulls a repository, or reads a local folder: any folder inside a [shared folder](#local-folders-and-your-obsidian-vault) (`ASK_SHARE_1..4`, `OBSIDIAN_VAULT`, `./ask-knowledge`), picked with **Browse…** or typed as the path on your computer. Options: `repo_url`, `branch`, `path`, `include`/`exclude` globs (`**` crosses folders), `metadata` (`auto`, `isvara`, `none`), `web_url` (defaults to the GitHub blob URL) and `token_env`. With isvara metadata, the trailing `## Metadata` YAML block becomes `status`, `links`, `images` and filter fields and is **not** embedded, as the isvara README asks.
 
 **`web-site` (blog crawler).** Indexes the posts of a web site you don't have the markdown for. It finds pages from the site's `sitemap.xml` (and `Sitemap:` lines in `robots.txt`) plus its RSS/Atom feed; if neither exists it follows links from the start URL. It only fetches the start URL's host (and by default only pages under the start URL's folder, see `scope`), always respects `robots.txt` (including `Crawl-delay`), waits `delay_seconds` between requests and stops after `max_pages` downloads per sync. [trafilatura](https://github.com/adbar/trafilatura) (Apache-2.0) pulls the article out of each page (menus, sidebars and footers dropped) as markdown, so it goes through the same chunking, embedding and search as repository files.
 
@@ -1708,7 +1767,7 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8081/api/ask -Headers $h -C
 
 - `ask/Dockerfile`, built from the repository root (it copies `core/static/app.css`, `core/static/dialogs.js`, the About page files, the vendored front-end libraries and the README with its screenshots, so a theme or library fix lands in both containers). Python 3.13 slim + git, plus `tesseract-ocr` (English) and `poppler-utils` for OCR of scanned PDFs (build argument `OCR_LANGS` adds Tesseract languages), native arm64 on Apple Silicon, no PowerShell.
 - Runs as non-root user `ask` (uid 10002) on port 8081, health check on `/api/health`.
-- Volumes: `./ask-data` → `/app/data` (index, chats, clones), `./ask-knowledge` → `/knowledge` (read-only, local folders), `./ask-sources` → `/sources` (extra or patched plug-ins), `./exports` → `/exports` (read-only, the dashboards' exports for `spreadsheet` sources), `./control` → `/app/control` (Apps on / off, shared with the dashboards).
+- Volumes: `./ask-data` → `/app/data` (index, chats, clones), `./ask-knowledge` → `/knowledge` (read-only, local folders), `OBSIDIAN_VAULT` (default `./ask-obsidian`) → `/obsidian` (read-only, your Obsidian vault or another folder), `ASK_SHARE_1..4` (default `./ask-obsidian`) → `/host/1..4` (read-only, shared local folders), `OBSIDIAN_WRITE_ROOT` (default `OBSIDIAN_VAULT`, else `./ask-obsidian-notes`) → `/obsidian-rw` (the only writable host folder, for [Obsidian notes](#obsidian-notes)), `./ask-sources` → `/sources` (extra or patched plug-ins), `./exports` → `/exports` (read-only, the dashboards' exports for `spreadsheet` sources), `./control` → `/app/control` (Apps on / off, shared with the dashboards).
 - Front-end libraries are vendored once, in `core/static/vendor/`, with their licences: Swagger UI, marked 18.1.3 (MIT), DOMPurify 3.4.17 (Apache-2.0/MPL-2.0) and Apache ECharts 6.1.0 (Apache-2.0, `echarts.min.js` with its LICENSE and NOTICE). The dashboards serve them at `/static/vendor/`, Ask at `/shared/vendor/`. Every answer, document and About page is sanitised by DOMPurify before display.
 - On a Linux Docker host, uncomment `extra_hosts: host.docker.internal:host-gateway` in `docker-compose.yml`. Leave it commented on Rancher Desktop and Docker Desktop: it replaces their own mapping to the Mac, and Ollama then refuses the connection.
 
@@ -2165,6 +2224,7 @@ The core (`core/services.py`) starts every service of an available module with t
 
 | Symptom | Fix |
 | --- | --- |
+| Ask source fails with *Local folder not found* (or *Folder ... does not exist in the container*) | Ask runs in a container and sees only shared folders. Pick the folder with **Browse…**. When the path on your computer isn't inside a shared folder, add it (or a folder above it) as `ASK_SHARE_1..4` in `.env` and run `docker compose up -d vco-ask`. Also check that iCloud files are downloaded. See [Local folders and your Obsidian vault](#local-folders-and-your-obsidian-vault) |
 | Tekton `test-core` or `test-ask` never starts, the pod shows `ErrImageNeverPull` | k3s can't see the image just built. Rancher Desktop must use the **dockerd (moby)** engine (Preferences → Container Engine), and the matching `build-` task must have succeeded. The test tasks never pull from a registry on purpose |
 | Tekton `check-source` lists files as `MISSING`, or the pod fails with `hostPath type check failed` | The repository folder isn't visible inside the Rancher Desktop VM. Folders under your home folder are; for another place add it under **Preferences → Virtual Machine → Volumes**, or pass `-NodeRepoPath` with the path the VM sees |
 | Tekton `test-core` fails installing `httpx` | `vendor/test-wheels/` is empty and there is no internet. Run `./tekton/Start-VcoPipeline.ps1 -SetupOnly` once while online (it saves the two wheels), or copy them in |
@@ -2289,6 +2349,7 @@ ask/                    vCommunity Ask (second container)
   app/data.py           data questions: table choice, model-written SQL, checks, read-only run, charts, dashboard plans
   app/reports.py        HTML reports and dashboards: build the self-contained page, list, delete
   app/indexer.py        source plug-ins, chunking, embedding, scheduled syncs
+  app/hostfolders.py    shared local folders: computer path -> container path, folder picker (/ui/folders)
   app/db.py             SQLite: documents, chunks, FTS5, sqlite-vec, chats, settings
   app/ollama.py         Ollama client (version, models, embed, chat stream)
   app/config.py         ask.yaml + env + defaults (and the default system prompt)
@@ -2337,6 +2398,9 @@ requirements.in/.txt    direct dependencies / hashed lock file
 
 | Date | Change |
 | --- | --- |
+| 2026-12-05 | Ask: **local folders from the UI**. Compose shares up to four folders of your computer read-only (`ASK_SHARE_1..4` in `.env` → `/host/1..4`) plus `ASK_HOST_HOME`; then any folder inside them is picked with the new **Browse…** button on every folder field of Knowledge sources (folder picker sheet, file counts, hidden folders toggle; `GET /ui/folders`, API token needed), or typed as the computer's path (`~/` works) and turned into the container path at sync time (`ask/app/hostfolders.py`, `indexer`). New **Settings → Local folders** card lists the shared folders and whether they are mounted. Folder errors in the markdown-repo, pdf, openapi and spreadsheet plug-ins point to Browse and `ASK_SHARE_n`. Tests `ask/tests/test_hostfolders.py`; checked with the app and the stand-in Ollama, not yet on Rancher Desktop |
+| 2026-12-05 | Ask: **Save to Obsidian**. A button under every answer and **Obsidian** under a scheduled prompt's **Send to** (new column `send_obsidian`) write a new Markdown note (front matter, question, answer, Ask link) into the vault; **Open in Obsidian** link after saving. New `ask/app/obsidian.py`, `POST /ui/obsidian`; compose mounts `OBSIDIAN_WRITE_ROOT` (default `OBSIDIAN_VAULT`) writable at `/obsidian-rw`; Settings **Obsidian**, **Obsidian notes folder** (default `<vault>/Notes`, changeable) and **Obsidian vault name**. Notes are never overwritten; paths outside the writable folder are refused. Tests `ask/tests/test_obsidian.py` |
+| 2026-12-05 | Ask: **Obsidian vault** (or any folder on your computer) as a source. Compose mounts `OBSIDIAN_VAULT` from `.env` read-only at `/obsidian` in `vco-ask` (default the empty `./ask-obsidian`, git-ignored); `.env.example` shows the iCloud path. *Local folder not found* (markdown-repo) and the pdf / openapi folder errors now say that Ask runs in a container, which paths are mounted, and what to enter instead of a Mac path. New README section [Local folders and your Obsidian vault](#local-folders-and-your-obsidian-vault) and a Troubleshooting row |
 | 2026-12-03 | Ask **Prompt timer** (Settings, on by default, `ASK_SHOW_TIMER`): a live clock under the answer from Send to done, then **Total** time, model, time to the first word and search time on the answer, to compare one prompt across models. Saved with each answer (`stats.total_ms`, `stats.first_token_ms`) so reopened chats show it; failed and stopped answers show how long they ran. The times also go to the activity log (`total_s`, `first_token_s`, `retrieval_s` and the model in every `answer`, `error` and `stopped` message). Tested with the stand-in Ollama only |
 | 2026-12-02 | **Tekton pipeline** in `tekton/` (`vco-images`): builds the dashboards and Ask images through Rancher Desktop's Docker engine (moby) on its k3s, then runs the smoke test and `ask/tests` inside the new images; no registry, and no internet pulls by the pipeline itself. `tekton/Start-VcoPipeline.ps1` applies and runs it (`.env` build settings, `-SkipCore`, `-SkipAsk`, `-SkipTests`, `-NoCache`, `-InstallTekton`, `-Remove`). Test-only `httpx` wheels in `vendor/test-wheels/` (git-ignored). Fix: the llama.cpp Host-header test failed when run inside a container. Task steps tested with Docker (not on a real k3s with Tekton). |
 | 2026-11-25 | Ask: **llama.cpp** (`llama-server`) as a third model provider next to Ollama and LM Studio, to compare them. Settings **llama.cpp** on/off, **llama.cpp URL** (default `http://127.0.0.1:9931`) and Test connection (`llamacpp_enabled`, `llamacpp_url`, `GET /ui/llamacpp`, `ASK_LLAMACPP_API_KEY`). Works with the Llama app (router mode: per-model context, size and quantization from `status.args` / `preset`, `context_length`, `memory`; `Host: localhost` kept when `127.0.0.1` goes to `host.docker.internal`, else 403). Model names `llamacpp:<id>` (`llm.LlamaCpp`, OpenAI-compatible like LM Studio, `/v1/models` meta and `/props` context, no `ttl`); llama.cpp groups in every model list. Performance page: llama.cpp KPI card, CPU and memory lines, Models card, host row (history keys `ll_mem`, `h_llama_cpu`). Host agent **0.6.0** counts `llama-server` / `llama-swap` / `llamafile` processes (`is_llamacpp`). Tests `ask/tests/test_llamacpp.py` with `ask/scripts/fake_llamacpp.py`. |

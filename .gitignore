@@ -9,6 +9,8 @@ config/*.bak
 exports/
 ask-data/
 ask-knowledge/
+ask-obsidian/
+ask-obsidian-notes/
 ask-sources/
 ask/config/ask.yaml
 *.db

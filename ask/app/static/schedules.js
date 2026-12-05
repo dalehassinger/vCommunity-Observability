@@ -47,6 +47,7 @@
         include_prompt: f.include_prompt.checked, include_sources: f.include_sources.checked,
         avoid_repeats: f.avoid_repeats.checked, send_email: f.send_email.checked, send_webhook: f.send_webhook.checked,
         send_notes: f.send_notes ? f.send_notes.checked : false,
+        send_obsidian: f.send_obsidian ? f.send_obsidian.checked : false,
         webhook_name: f.webhook_name ? f.webhook_name.value : '', homeview: f.homeview.checked
       };
     }

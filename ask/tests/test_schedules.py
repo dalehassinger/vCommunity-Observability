@@ -256,6 +256,29 @@ class Runs(unittest.TestCase):
         self.assertIn("email sent to a@example.com", out["email"])
         self.assertIn("webhook not sent: Webhook not sent: no webhook URL", out["email"])
 
+    def test_obsidian_only_writes_a_note(self):
+        item = self.s.save({**GOOD, "recipients": "", "send_email": False, "send_obsidian": True})
+        self.assertEqual((item["send_email"], item["send_obsidian"]), (0, 1))
+        saved = []
+        with mock.patch.object(sched.rag, "answer", self.fake_answer), mock.patch.object(sched.control, "is_on", return_value=True), \
+                mock.patch.object(sched.obsidian, "save", lambda cfg, title, text, link, footer, extra=None:
+                                  saved.append((title, text, link, extra)) or {"result": "saved to Obsidian (Notes/x.md)"}):
+            out = self.s.run(item["id"])
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(self.notifier.sent, [])
+        title, text, link, extra = saved[0]
+        self.assertTrue(title.startswith("Weekly blog: "))
+        self.assertIn("Answer", text)
+        self.assertNotIn("Open in Ask:", text)                 # the link goes in the note footer instead
+        self.assertTrue(link.startswith("http://ask.local:8081/chat/"))
+        self.assertEqual(extra, {"schedule": "Weekly blog"})
+        self.assertEqual(out["email"], "saved to Obsidian (Notes/x.md)")
+        with mock.patch.object(sched.rag, "answer", self.fake_answer), mock.patch.object(sched.control, "is_on", return_value=True), \
+                mock.patch.object(sched.obsidian, "save", side_effect=RuntimeError("read-only")):
+            out = self.s.run(item["id"])
+        self.assertEqual(out["status"], "not_sent")
+        self.assertIn("Obsidian not saved: read-only", out["email"])
+
     def test_avoid_repeats_sends_earlier_answers(self):
         item = self.s.save({**GOOD, "avoid_repeats": True})
         self.assertEqual(item["avoid_repeats"], 1)

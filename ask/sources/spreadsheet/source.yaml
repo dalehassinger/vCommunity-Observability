@@ -22,6 +22,7 @@ options:
     hint: "folder = a folder inside the container, such as the dashboards' exports (/exports). upload = files you upload on this page."
   - key: path
     label: Folder
+    type: folder
     default: /exports
     hint: "Only for 'folder'. Compose mounts the dashboards' ./exports folder read-only at /exports."
   - key: pattern

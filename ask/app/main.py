@@ -34,7 +34,7 @@ from .db import DB
 from .indexer import NAME_RE, Indexer, discover_plugins
 from . import llm
 from .ollama import OllamaError
-from . import applenotes, control, drawio, drawio_libs, mcp, mcp_http, rag, syslog_out, websearch, webusage
+from . import applenotes, control, obsidian, drawio, drawio_libs, hostfolders, mcp, mcp_http, rag, syslog_out, websearch, webusage
 from .reports import Reports
 from .perf import SAMPLE_SECONDS, Sampler
 from .evalrun import MAX_PROMPTS, EvalRunner
@@ -274,7 +274,7 @@ def create_app() -> FastAPI:
             "active": active, "chats": db.list_chats(max(1, min(200, int(s.get("recent_chats") or 10)))), "sources": db.list_sources(),
             "observability_url": follow_host(s["observability_url"], request.url.hostname) if control.is_on("observability") else "",
             "ask_paused": not control.is_on("ask"), "version": __version__,
-            "auth": bool(cfg.api_tokens), "settings": s, **ctx})
+            "auth": bool(cfg.api_tokens), "settings": s, "obsidian_ready": obsidian.configured(), **ctx})
 
     def scope_list(scope: Any) -> list[str] | None:
         """Source names a question may use. "All sources" leaves spreadsheet sources and
@@ -587,11 +587,14 @@ def create_app() -> FastAPI:
     def settings_page(request: Request):
         overridden = set(db.get_settings())
         return page(request, "settings.html", "/settings", spec=SETTINGS, overridden=overridden,
+                    obsidian_default=obsidian.default_path(), obsidian_root=obsidian.HOST_ROOT,
+                    obsidian_vault_auto=os.path.basename(obsidian.HOST_VAULT or obsidian.HOST_ROOT),
                     defaults=cfg.defaults, config_path=str(cfg.path), web_key_set=bool(websearch.api_key()), brave_key_set=bool(websearch.brave_key()),
                     apps=control.status(), activity=syslog_out.status(settings()),
                     eval_runs=evaluator.runs(5), eval_running=evaluator.running,
                     eval_available=len(evaluator.candidates(MAX_PROMPTS)), eval_max=MAX_PROMPTS,
-                    source_examples=source_examples())
+                    source_examples=source_examples(), local_folders=hostfolders.roots(),
+                    host_home=hostfolders.host_home())
 
     # -- answer quality test ----------------------------------------------------
     @app.get("/eval/{rid}", response_class=HTMLResponse, include_in_schema=False)
@@ -778,6 +781,28 @@ def create_app() -> FastAPI:
             raise HTTPException(502, str(e))
         return {"ok": True, "result": result}
 
+    @app.post("/ui/obsidian", include_in_schema=False)
+    def ui_obsidian(request: Request, body: dict = Body(...)):
+        """Save an answer as a new Markdown note in the Obsidian notes folder (setting obsidian_path)."""
+        same_origin(request)
+        s = settings()
+        if not s.get("obsidian_enabled", True):
+            raise HTTPException(409, "Obsidian is switched off in Settings")
+        answer = str(body.get("answer") or "").strip()
+        if not answer:
+            raise HTTPException(400, "Nothing to save")
+        question = " ".join(str(body.get("question") or "").split())
+        title = (question[:80] + ("…" if len(question) > 80 else "")) if question else "vCommunity Ask answer"
+        chat_id = str(body.get("chat_id") or "")
+        link = (str(request.base_url).rstrip("/") + "/chat/" + quote(chat_id)) if re.match(r"^[\w-]{1,80}$", chat_id) else ""
+        md = answer if not question else f"**Question:** {question}\n\n{answer}"
+        try:
+            d = obsidian.save(s, title, md, link, "Saved from vCommunity Ask " + time.strftime("%Y-%m-%d %H:%M"),
+                              extra={"question": question} if question else None)
+        except RuntimeError as e:
+            raise HTTPException(502, str(e))
+        return {"ok": True, **d}
+
     # -- UI endpoints (used by the pages) --------------------------------------
     @app.post("/ui/chat", include_in_schema=False)
     def ui_chat(request: Request, body: dict = Body(...)):
@@ -858,6 +883,15 @@ def create_app() -> FastAPI:
         LM Studio model names start with `lmstudio:`, llama.cpp ones with `llamacpp:`; use the name as is for `chat_model`,
         `embed_model` or a saved / scheduled prompt's model."""
         return llm.client(settings()).models()
+
+    @app.get("/ui/folders", include_in_schema=False, dependencies=[Depends(require_admin)])
+    def ui_folders(path: str = "", hidden: bool = False):
+        """Folder picker: the shared local folders, or the sub-folders of one (needs the API token,
+        since it lists folder names on the computer)."""
+        try:
+            return hostfolders.browse(path, hidden)
+        except LookupError as e:
+            raise HTTPException(status_code=404, detail=str(e)) from None
 
     @app.get("/ui/sources", include_in_schema=False)
     def ui_sources():

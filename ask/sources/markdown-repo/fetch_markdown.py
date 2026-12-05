@@ -138,6 +138,22 @@ def build_document(root: Path, file: Path, opts: dict, web_url: str) -> dict:
             "images": list(images.values()), "hash": digest}
 
 
+def folder_missing(root: Path) -> str:
+    """Explain a missing local folder: Ask runs in a container and sees only mounted folders."""
+    text = str(root)
+    if not text:
+        return "No folder set. Set Repository URL, or Local folder to a folder inside the container such as /knowledge/my-docs or /obsidian."
+    msg = (f"Local folder not found: '{text}'. Ask runs in a container and can only read folders shared with it "
+           "(Settings -> Local folders lists them; Browse picks one). ")
+    if text.startswith(("/Users/", "~", "/home/", "/Volumes/")) or ":\\" in text:
+        msg += ("That path on your computer is not under a shared folder: add it (or a folder above it) as ASK_SHARE_1..4 "
+                "in .env, run docker compose up -d vco-ask, then pick it with Browse.")
+    else:
+        msg += ("Check the spelling, that the folder is shared, that docker compose up -d vco-ask ran after changing .env, "
+                "and that iCloud files are downloaded.")
+    return msg
+
+
 def main() -> int:
     opts = json.loads(os.environ.get("ASK_SOURCE_OPTIONS") or "{}")
     work = Path(os.environ.get("ASK_SOURCE_WORKDIR") or "work")
@@ -161,7 +177,7 @@ def main() -> int:
     else:
         root = Path(opts.get("path") or "")
         if not str(root) or not root.is_dir():
-            raise SystemExit(f"Local folder not found: '{root}'. Set Repository URL or a folder inside the container.")
+            raise SystemExit(folder_missing(root))
         newest = max((f.stat().st_mtime for f in root.rglob("*.md")), default=0)
         version = time.strftime("%Y-%m-%d %H:%M", time.gmtime(newest)) if newest else "empty"
         web_url = opts.get("web_url") or ""

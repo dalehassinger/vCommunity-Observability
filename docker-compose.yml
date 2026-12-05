@@ -54,6 +54,11 @@ services:
       # "Open in draw.io" links go to the local draw.io editor below, not app.diagrams.net
       # (the address your browser opens; MCP tools page wins; empty = public editor).
       ASK_DRAWIO_URL: ${ASK_DRAWIO_URL:-http://localhost:8082}
+      # Your home folder on the computer, so "~/..." in a source's folder means the same as on the computer.
+      ASK_HOST_HOME: ${HOME:-}
+      # Mac paths of the vault and of the writable folder, so Settings can take full Mac paths.
+      ASK_OBSIDIAN_VAULT_HOST: ${OBSIDIAN_VAULT:-}
+      ASK_OBSIDIAN_WRITE_HOST: ${OBSIDIAN_WRITE_ROOT:-${OBSIDIAN_VAULT:-}}
     # Linux Docker hosts only: uncomment so host.docker.internal resolves. Do NOT use it on
     # Rancher Desktop or Docker Desktop: it overrides their own mapping to the Mac and Ollama is refused.
     # extra_hosts:
@@ -61,6 +66,18 @@ services:
     volumes:
       - ./ask-data:/app/data                   # ask.db (index + chats) and cloned repositories
       - ./ask-knowledge:/knowledge:ro          # optional: local markdown folders for "local folder" sources
+      # Your Obsidian vault (or any Mac folder), read-only at /obsidian. Set OBSIDIAN_VAULT in .env to the
+      # full Mac path (no ~; spaces are fine). Unset = the empty ./ask-obsidian folder.
+      - "${OBSIDIAN_VAULT:-./ask-obsidian}:/obsidian:ro"
+      # The ONLY writable folder from the Mac: "Save to Obsidian" and scheduled prompts write new .md
+      # notes inside it (Settings -> Obsidian notes folder picks the folder). Default = the vault.
+      - "${OBSIDIAN_WRITE_ROOT:-${OBSIDIAN_VAULT:-./ask-obsidian-notes}}:/obsidian-rw"
+      # Shared local folders (Settings -> Local folders): every folder inside one can be picked with Browse on
+      # Knowledge sources, no compose edit. Set ASK_SHARE_1..4 in .env to full paths; unset = the empty ./ask-obsidian.
+      - "${ASK_SHARE_1:-./ask-obsidian}:/host/1:ro"
+      - "${ASK_SHARE_2:-./ask-obsidian}:/host/2:ro"
+      - "${ASK_SHARE_3:-./ask-obsidian}:/host/3:ro"
+      - "${ASK_SHARE_4:-./ask-obsidian}:/host/4:ro"
       - ./ask-sources:/sources                 # optional: extra or patched source plug-ins
       - ./exports:/exports:ro                  # the dashboards' exports, read by "spreadsheet" sources
       - ./control:/app/control                 # Apps on / off switches, shared with vco

@@ -95,6 +95,12 @@ SETTINGS: dict[str, dict[str, Any]] = {
     # Apple Notes through the host agent: the "Save to Apple Notes" button and the folder notes go in.
     "notes_enabled": {"default": True, "env": "ASK_NOTES", "type": "bool"},
     "notes_folder": {"default": "vCommunity Ask", "env": "ASK_NOTES_FOLDER", "type": "str"},
+    # Obsidian (obsidian.py): notes written as .md files. obsidian_path = Mac path of the notes
+    # folder (inside OBSIDIAN_WRITE_ROOT, default the vault; empty = <OBSIDIAN_VAULT>/Notes).
+    # obsidian_vault = vault name for the "Open in Obsidian" link (empty = from OBSIDIAN_VAULT).
+    "obsidian_enabled": {"default": True, "env": "ASK_OBSIDIAN", "type": "bool"},
+    "obsidian_path": {"default": "", "env": "ASK_OBSIDIAN_PATH", "type": "str"},
+    "obsidian_vault": {"default": "", "env": "ASK_OBSIDIAN_VAULT", "type": "str"},
     "mcp_max_rounds":   {"default": 6, "type": "int"},
     "mcp_result_chars": {"default": 16000, "type": "int"},
     "observability_url": {"default": "", "env": "ASK_OBSERVABILITY_URL", "type": "str"},

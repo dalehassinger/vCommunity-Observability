@@ -94,6 +94,7 @@
     messages: {{ messages | tojson }},
     model: {{ settings.chat_model | tojson }},
     notes: {{ 'true' if (settings.notes_enabled and settings.agent_url) else 'false' }},
+    obsidian: {{ 'true' if (settings.obsidian_enabled and obsidian_ready) else 'false' }},
     timer: {{ 'true' if settings.show_timer else 'false' }}
   };
 </script>
