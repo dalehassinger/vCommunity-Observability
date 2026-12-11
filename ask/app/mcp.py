@@ -25,6 +25,9 @@ import requests
 from . import mcp_http
 
 CACHE_SECONDS = 20
+# Ids of Ask modules that are off or not allowed (modules.py sets this). Servers the host agent
+# runs for such a module (its "module" field) are hidden and can't be called.
+HIDDEN_MODULES: Any = lambda: set()   # noqa: E731
 POLICIES = ("allow", "ask", "off")
 _cache: dict[str, Any] = {"at": 0.0, "url": "", "data": None}
 _lock = threading.Lock()
@@ -35,8 +38,18 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {tok}"} if tok else {}
 
 
+def _visible(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    hidden = HIDDEN_MODULES()
+    return [r for r in rows if not (r.get("module") and r["module"] in hidden)] if hidden else rows
+
+
 def servers(url: str, *, fresh: bool = False, timeout: float = 60, wait: bool = True, http: str = "") -> dict[str, Any]:
     """{"ok", "error", "servers": [...]}: the host agent's servers, then the HTTP ones."""
+    d = _servers(url, fresh=fresh, timeout=timeout, wait=wait, http=http)
+    return {**d, "servers": _visible(d["servers"])}
+
+
+def _servers(url: str, *, fresh: bool = False, timeout: float = 60, wait: bool = True, http: str = "") -> dict[str, Any]:
     specs, bad = mcp_http.parse(http)
     agent = _agent_servers(url, fresh=fresh, timeout=timeout, wait=wait) if (url or "").strip() or not specs else \
         {"ok": True, "error": "", "servers": []}
@@ -78,7 +91,7 @@ def _agent_servers(url: str, *, fresh: bool = False, timeout: float = 60, wait: 
 
 def quick_servers(url: str, http: str = "") -> list[dict[str, Any]]:
     """For page renders: the cached list, or a short request (never blocks a page long)."""
-    agent = _quick_agent(url)
+    agent = _visible(_quick_agent(url))
     names = {s["name"] for s in agent}
     return agent + [r for r in mcp_http.cached_rows(http) if r["name"] not in names] if (http or "").strip() else agent
 
@@ -167,6 +180,11 @@ def call(url: str, server: str, tool: str, args: dict[str, Any], timeout: float 
         except mcp_http.McpHttpError as e:
             return {"ok": False, "error": str(e), "text": "", "ms": int((time.time() - t0) * 1000)}
         return _result(res, int((time.time() - t0) * 1000))
+    with _lock:
+        cached = (_cache.get("data") or {}).get("servers") or []
+    mod = next((s.get("module") for s in cached if s.get("name") == server), "")
+    if mod and mod in HIDDEN_MODULES():
+        return {"ok": False, "error": f"The {mod} module is off (Modules page), so {server} can't be used.", "text": "", "ms": 0}
     try:
         r = requests.post(f"{url.rstrip('/')}/mcp/{server}/call", headers=_headers(),
                           json={"tool": tool, "arguments": args, "timeout": timeout}, timeout=timeout + 15)

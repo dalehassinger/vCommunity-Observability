@@ -21,6 +21,15 @@
   # Without the draw.io images (jgraph/drawio-mcp and the jgraph/drawio editor). By default both
   # are pulled and saved as dist/drawio-mcp.tar.gz and dist/drawio.tar.gz, so `docker compose up -d`
   # also works at the dark site.
+
+.EXAMPLE
+  ./scripts/New-OfflineBundle.ps1 -Version 0.1.0 -SkipAsk -SkipDrawio -Modules ./my-modules/* -SigningKey ~/.ssh/vcommunity-modules -Catalog
+  # Also packs each module folder into dist/modules/<id>-<version>.zip (hash list, signed when
+  # -SigningKey is given) and, with -Catalog, writes dist/modules/catalog.json for them.
+  # At the dark site copy the zips into modules-installed/inbox/observability (or .../ask):
+  # they install at the next start. Or point VCO_MODULE_CATALOG / ASK_MODULE_CATALOG at the
+  # copied catalog.json and install them from the Modules page.
+  # Needs python3 with PyYAML (pip install pyyaml) to run `python3 -m core.modkit`.
 #>
 param(
     [Parameter(Mandatory)][string]$Version,
@@ -28,7 +37,10 @@ param(
     [switch]$SkipAsk,
     [switch]$SkipDrawio,
     [string]$DrawioImage = 'jgraph/drawio-mcp:latest',
-    [string]$DrawioEditorImage = 'jgraph/drawio:latest'
+    [string]$DrawioEditorImage = 'jgraph/drawio:latest',
+    [string[]]$Modules,
+    [string]$SigningKey,
+    [switch]$Catalog
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -72,4 +84,24 @@ if (-not $SkipDrawio) {
     docker pull $DrawioEditorImage
     if ($LASTEXITCODE) { throw "docker pull failed for $DrawioEditorImage" }
     Save-Bundle $DrawioEditorImage 'drawio'
+}
+
+# Module zips for the inbox or a local catalog (see docs/modules/README.md)
+if ($Modules) {
+    $modOut = Join-Path 'dist' 'modules'
+    New-Item -ItemType Directory -Force -Path $modOut | Out-Null
+    $python = (Get-Command python3 -ErrorAction SilentlyContinue).Source
+    if (-not $python) { $python = (Get-Command python -ErrorAction Stop).Source }
+    $folders = foreach ($m in $Modules) { Get-Item -Path $m | Where-Object PSIsContainer }
+    foreach ($folder in $folders) {
+        $packArgs = @('-m', 'core.modkit', 'pack', $folder.FullName, '--out', $modOut)
+        if ($SigningKey) { $packArgs += @('--key', $SigningKey) }
+        $zip = (& $python @packArgs | Select-Object -Last 1)
+        if ($LASTEXITCODE) { throw "modkit pack failed for $($folder.FullName)" }
+        Write-Output "Module: $zip"
+        if ($Catalog) {
+            & $python -m core.modkit catalog-add (Join-Path $modOut 'catalog.json') $zip
+            if ($LASTEXITCODE) { throw "modkit catalog-add failed for $zip" }
+        }
+    }
 }

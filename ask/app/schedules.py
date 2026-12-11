@@ -163,8 +163,13 @@ def clean(body: dict[str, Any]) -> tuple[dict[str, Any], dict[str, str]]:
     for k, default in (("send_email", True), ("send_webhook", False), ("send_notes", False), ("send_obsidian", False)):
         v = body.get(k, default)
         s[k] = 1 if (v is True or str(v).lower() in ("1", "true", "on", "yes")) else 0
-    if not s["send_email"] and not s["send_webhook"] and not s["send_notes"] and not s["send_obsidian"]:
-        errors["send_to"] = "Pick Email, Webhook, Apple Notes, Obsidian or more than one."
+    # Delivery channels of modules (docs/modules: delivery with an entry script), by name.
+    extra = body.get("send_extra") or []
+    extra = extra.split(",") if isinstance(extra, str) else extra
+    s["send_extra"] = ",".join(dict.fromkeys(str(x).strip() for x in extra
+                                             if re.fullmatch(r"[a-z][a-z0-9_-]{0,40}", str(x).strip())))
+    if not s["send_email"] and not s["send_webhook"] and not s["send_notes"] and not s["send_obsidian"] and not s["send_extra"]:
+        errors["send_to"] = "Pick Email, Webhook, Apple Notes, Obsidian, another channel or more than one."
     s["webhook_name"] = " ".join(str(body.get("webhook_name") or "").split())[:40]
     if s["webhook_name"].lower() == "default":
         s["webhook_name"] = ""
@@ -328,7 +333,7 @@ def build_email(s: dict[str, Any], result: dict[str, Any], *, public: str, when:
         text.append(f"Change or stop this schedule: {manage}")
 
     e = html.escape
-    body = [f'<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1b2a32;max-width:760px">',
+    body = ['<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1b2a32;max-width:760px">',
             f'<div style="border-left:4px solid {"#c92100" if failed else "#0072a3"};padding:6px 12px;margin:0 0 14px;background:#f4f6f8">',
             f'<div style="font-size:17px;font-weight:600">{e(s["name"])}</div>',
             f'<div style="font-size:12px;color:#4a5a66">{e(meta)}</div>']
@@ -402,6 +407,9 @@ def answer_hash(text: str) -> str:
     numbers, case and spacing."""
     norm = re.sub(r"\s*\[\d+(?:\s*,\s*\d+)*\]", "", text or "").lower()
     return hashlib.sha256(" ".join(norm.split()).encode()).hexdigest()[:16]
+
+
+BUILTIN_CHANNELS = ("email", "webhook", "notes", "obsidian")
 
 
 class Notifier:
@@ -487,6 +495,8 @@ class Schedules:
         self.db, self.settings, self.split_scope = db, settings, split_scope
         self.indexer, self.reports, self.scheduler = indexer, reports, scheduler
         self.notifier = notifier or Notifier()
+        # Delivery channels from modules (modules.Registry.delivery); None = the four built in.
+        self.delivery: Callable[[], list[dict[str, Any]]] | None = None
         self._locks: dict[int, threading.Lock] = {}
         self._guard = threading.Lock()
         with db.conn() as c:
@@ -496,6 +506,9 @@ class Schedules:
             for col in ("include_prompt", "include_sources"):
                 if col not in have:
                     c.execute(f"ALTER TABLE schedules ADD COLUMN {col} INTEGER NOT NULL DEFAULT 1")
+            # 2026-12-10: delivery channels from modules (names, comma-separated).
+            if "send_extra" not in have:
+                c.execute("ALTER TABLE schedules ADD COLUMN send_extra TEXT NOT NULL DEFAULT ''")
             # 2026-11-15: "Don't repeat recent answers" (off by default).
             if "avoid_repeats" not in have:
                 c.execute("ALTER TABLE schedules ADD COLUMN avoid_repeats INTEGER NOT NULL DEFAULT 0")
@@ -716,6 +729,14 @@ class Schedules:
                 skip, status, email = True, "unchanged", "not sent: the answer has not changed"
         if not skip:
             sent, failed_any = [], False
+            channels = self.delivery() if self.delivery else None
+            have = {d["name"] for d in channels} if channels is not None else set(BUILTIN_CHANNELS)
+            for key, name, label in (("send_email", "email", "email"), ("send_webhook", "webhook", "webhook"),
+                                     ("send_notes", "notes", "Apple Notes"), ("send_obsidian", "obsidian", "Obsidian")):
+                if s.get(key, 1 if key == "send_email" else 0) and name not in have:
+                    sent.append(f"{label} not sent: its delivery module is off (Modules page)")
+                    s = {**s, key: 0}
+                    failed_any = True
             if s.get("send_email", 1):
                 subject, text, html_body = build_email(s, result, public=public, when=when, model=cfg["chat_model"], seconds=seconds)
                 files = self._attachments(result) if s["attach_report"] and status == "ok" else []
@@ -753,6 +774,24 @@ class Schedules:
                                               extra={"schedule": s["name"]})["result"])
                 except Exception as e:  # noqa: BLE001
                     sent.append(f"Obsidian not saved: {e}")
+                    failed_any = True
+            for name in [n for n in (s.get("send_extra") or "").split(",") if n]:
+                ch = next((d for d in channels or [] if d["name"] == name and not d["builtin"]), None)
+                if not ch:
+                    sent.append(f"{name} not sent: no delivery module with that channel is on")
+                    failed_any = True
+                    continue
+                title, chat_text = build_chat(s, result, public=public, when=when, model=cfg["chat_model"], seconds=seconds)
+                subject, text, html_body = build_email(s, result, public=public, when=when, model=cfg["chat_model"], seconds=seconds)
+                link = f"{public.rstrip('/')}/chat/{result['chat_id']}" if public and result.get("chat_id") else ""
+                payload = {"title": title, "text": chat_text, "markdown": result.get("answer") or "", "html": html_body,
+                           "subject": subject, "link": link, "schedule": s["name"], "status": status,
+                           "model": cfg["chat_model"], "error": err}
+                try:
+                    from .modules import run_delivery
+                    sent.append(run_delivery(ch, payload))
+                except Exception as e:  # noqa: BLE001
+                    sent.append(f"{ch['title']} not sent: {e}")
                     failed_any = True
             email = "; ".join(sent)
             if failed_any and status == "ok":

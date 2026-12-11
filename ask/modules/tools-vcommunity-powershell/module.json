@@ -1,0 +1,27 @@
+{
+  "id": "tools-vcommunity-powershell",
+  "name": "vCommunity PowerShell tools",
+  "version": "1.0.0",
+  "platform": ">=2.0 <3",
+  "app": "ask",
+  "os": ["macos"],
+  "author": "Dale Hassinger",
+  "license": "MIT",
+  "description": "The vCommunity PowerShell MCP server (vCenter, VCF Operations, Salt, DNS, email: 39 tools) from the PS-TAM-Lab MCP folder, run by the host agent with pwsh. Set VCOMMUNITY_MCP_SCRIPT for another path.",
+  "requires": {"mac-host-agent": ">=1.0"},
+  "runtime": {"pwsh": {"modules": ["VMware.PowerCLI"]}},
+  "permissions": {"host_agent": true, "connections": ["vcenter", "vcf-ops", "salt"],
+                  "write_tools": ["Send-Email", "Create-DNS-ARecord", "Save-HTML-Report", "Get-ESX-Switch-Port-Map"]},
+  "provides": {
+    "tools": [
+      {
+        "name": "powershell-mcp",
+        "transport": "stdio",
+        "runs_on": "host",
+        "command": "pwsh",
+        "args": ["-NoLogo", "-NoProfile", "-NonInteractive", "-File",
+                 "${VCOMMUNITY_MCP_SCRIPT:-~/Documents/GitHub/PS-TAM-Lab/MCP/MCP-Server-vCommunity-Ask.ps1}"]
+      }
+    ]
+  }
+}

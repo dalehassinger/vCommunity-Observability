@@ -13,6 +13,16 @@ modules_dirs:
   - /modules              # extra or patched modules (Docker volume)
 
 mock: false               # true (or VCO_MOCK=1) = built-in sample data, no vCenter needed
+# Modules installed from zips on the Modules page (or dropped into the inbox folder), the
+# public keys of signers this site trusts, and what to do with modules no trusted key signed:
+# allow (default), data-only (unsigned modules only when they run no code) or deny.
+# Env: VCO_MODULES_INSTALLED, VCO_MODULES_INBOX, VCO_TRUSTED_KEYS, VCO_UNSIGNED_MODULES, VCO_MODULE_CATALOG.
+# modules_installed: modules-installed/observability
+# modules_inbox: modules-installed/inbox/observability
+# trusted_keys: config/trusted-keys
+# unsigned_modules: allow
+# module_catalog: modules-installed/catalog/catalog.json   # or https://raw.githubusercontent.com/<you>/<repo>/main/catalog.json
+
 # home: /dash/dbh-insights/insights   # page "/" opens (default DBH Insights); /overview = all dashboards as tiles
 
 connections:

@@ -56,6 +56,14 @@ class Config:
     # The page "/" opens. A dashboard (/dash/<module>/<slug>) that is missing or switched
     # off falls back to the Overview page (all dashboards as tiles).
     home: str = DEFAULT_HOME
+    # Modules installed from zips (Modules page / inbox), the public keys this site trusts,
+    # and what to do with modules no trusted key signed: allow | data-only | deny.
+    installed_dir: Path | None = None
+    inbox_dir: Path | None = None
+    trusted_keys_dir: Path | None = None
+    unsigned_policy: str = "allow"
+    catalog: str = ""            # catalog.json path or https URL ("" = none)
+    runner_url: str = ""         # module runner (compose profile "runner"); "" = run in this container
 
 
 def load_config(path: str | os.PathLike | None = None) -> Config:
@@ -87,4 +95,10 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         api_tokens=tokens,
         modules=raw.get("modules") or {},
         home=str(os.environ.get("VCO_HOME") or raw.get("home") or DEFAULT_HOME).strip(),
+        installed_dir=Path(os.environ.get("VCO_MODULES_INSTALLED") or raw.get("modules_installed") or "modules-installed/observability"),
+        inbox_dir=Path(os.environ.get("VCO_MODULES_INBOX") or raw.get("modules_inbox") or "modules-installed/inbox/observability"),
+        trusted_keys_dir=Path(os.environ.get("VCO_TRUSTED_KEYS") or raw.get("trusted_keys") or "config/trusted-keys"),
+        unsigned_policy=str(os.environ.get("VCO_UNSIGNED_MODULES") or raw.get("unsigned_modules") or "allow").strip(),
+        catalog=str(os.environ.get("VCO_MODULE_CATALOG") or raw.get("module_catalog") or "").strip(),
+        runner_url=str(os.environ.get("VCO_RUNNER_URL") or raw.get("module_runner") or "").strip(),
     )

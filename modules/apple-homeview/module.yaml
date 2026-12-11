@@ -10,15 +10,24 @@
 # screen are split into several pages, and Auto-cycle shows every page in turn.
 #
 # Open it at /homeview (the "Apple HomeView" dashboard has the link and a preview).
-name: apple-homeview
-version: 0.1.0
-core_api: 1
+id: apple-homeview
+name: Apple HomeView
+version: 1.0.0
+platform: ">=2.0 <3"       # platform API range (docs/modules/README.md)
+app: observability
+author: Dale Hassinger
+license: MIT
 description: Full-screen 1088 x 1088 wall display (Apple HomeView design) with live lab data from DBH Insights, Datastore Capacity and GitHub Status, with auto-cycle.
+runtime:
+  python: {}
+permissions:
+  network: [vco-ask]                 # reads answers from Ask (ASK_API_TOKEN)
 
-web: web.py
+provides:
+  web: web.py
 
-dashboards:
-  - slug: display
-    title: Apple HomeView
-    description: Full-screen wall display of the lab, made for a 1088 x 1088 touch screen.
-    template: launcher.html
+  dashboards:
+    - slug: display
+      title: Apple HomeView
+      description: Full-screen wall display of the lab, made for a 1088 x 1088 touch screen.
+      template: launcher.html

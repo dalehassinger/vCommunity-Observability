@@ -9,11 +9,20 @@
 
 data_dir: data            # ask.db and the cloned repositories (a Docker volume)
 
-# Folders scanned for source plug-ins. Later folders win, so a plug-in dropped
-# into /sources overrides the built-in copy (how a patched plug-in is shipped).
+# Modules (docs/modules/README.md). modules_dirs holds the built-in modules (sources, tools,
+# prompt packs, report templates, delivery channels). sources_dirs are extra folders scanned
+# after them: module folders, or old source.yaml plug-ins; later folders win, so a module
+# dropped into /sources (./ask-sources) overrides the built-in copy. Zips installed on the
+# Modules page go in modules_installed and win over both.
+modules_dirs:
+  - modules
 sources_dirs:
-  - sources
   - /sources
+# modules_installed: modules-installed/ask
+# modules_inbox: modules-installed/inbox/ask
+# trusted_keys: config/trusted-keys
+# unsigned_modules: allow          # allow | data-only | deny  (env ASK_UNSIGNED_MODULES)
+# module_catalog: ""               # catalog.json path or https URL (env ASK_MODULE_CATALOG)
 
 settings:
   # Environment variables win over these: ASK_OLLAMA_URL, ASK_CHAT_MODEL, ASK_EMBED_MODEL.

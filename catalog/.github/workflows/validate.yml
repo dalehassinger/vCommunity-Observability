@@ -1,0 +1,30 @@
+# Checks every pull request to the module catalog repository: each zip in catalog.json exists,
+# its sha256 and size match, its manifest has the same id and version, its hash list matches,
+# and a key in trusted-keys/ signed it. Copy this folder (catalog/) to the root of the catalog
+# repository; this workflow does nothing while it sits inside vCommunity-Observability.
+name: Validate catalog
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: dalehassinger/vCommunity-Observability
+          path: vco
+          sparse-checkout: core/modkit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml==6.0.2
+      - name: Check catalog.json and the zips
+        run: |
+          cd vco
+          python -m core.modkit catalog-check "$GITHUB_WORKSPACE/catalog.json" \
+            --keys "$GITHUB_WORKSPACE/trusted-keys" --require-signed

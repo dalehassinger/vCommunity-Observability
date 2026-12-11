@@ -1,0 +1,19 @@
+# Scheduled prompt answers (and the Save to Notes button) as new notes in Apple Notes on the
+# Mac, made by the host agent. macOS only.
+id: delivery-apple-notes
+name: Apple Notes delivery
+version: 1.0.0
+platform: ">=2.0 <3"
+app: ask
+os: [macos]
+requires: {mac-host-agent: ">=1.0"}
+author: Dale Hassinger
+license: MIT
+description: Saves scheduled prompt answers as new notes in Apple Notes on the Mac (Settings > Notes folder).
+permissions:
+  host_agent: true
+  apps: [Notes]
+provides:
+  delivery:
+    - name: notes
+      title: Apple Notes

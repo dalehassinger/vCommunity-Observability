@@ -1,7 +1,8 @@
 """Source plug-ins and the indexer.
 
-A plug-in is a folder with source.yaml + a Python or PowerShell script (see
-sources/markdown-repo/source.yaml for the contract). The indexer runs the script,
+A source type comes from a module (modules.py): `provides: sources:` in its module.yaml,
+plus a Python or PowerShell script (see
+modules/source-markdown-repo/module.yaml for the contract). The indexer runs the script,
 splits each changed document into chunks by '## ' heading, embeds the chunks
 with the Ollama embedding model and stores them in SQLite (FTS5 + sqlite-vec)."""
 
@@ -45,6 +46,7 @@ class Plugin:
     timeout: int
     options: list[dict[str, Any]] = field(default_factory=list)
     version: str = ""
+    module: str = ""          # the module that provides this source type (Modules page)
 
     def command(self) -> list[str]:
         script = str(self.folder / self.entry)
@@ -251,6 +253,10 @@ class Indexer:
             env["ASK_SOURCE_FULL"] = "1"
         # The plug-in may stop early on its own (web-site does) and return what it has.
         env["ASK_SOURCE_TIME_LIMIT"] = str(plugin.timeout)
+        # Wheels that came in the module's zip (installed into its .deps folder).
+        deps = plugin.folder / ".deps"
+        if deps.is_dir():
+            env["PYTHONPATH"] = str(deps) + os.pathsep + env.get("PYTHONPATH", "")
         try:
             p = subprocess.run(plugin.command(), env=env, capture_output=True, text=True, timeout=plugin.timeout,
                                cwd=plugin.folder)
@@ -258,7 +264,7 @@ class Indexer:
             err = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
             tail = "\n".join(err.strip().splitlines()[-3:])
             raise RuntimeError(f"plug-in {plugin.name} ran longer than its limit of {plugin.timeout // 60} min "
-                               f"(timeout_seconds in source.yaml) and was stopped; nothing was changed"
+                               f"(timeout_seconds of the source module) and was stopped; nothing was changed"
                                + (f". Last log lines: {tail}" if tail else "")) from None
         for line in p.stderr.splitlines()[-30:]:
             log.info("[%s] %s", name, line)

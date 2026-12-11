@@ -1,0 +1,26 @@
+{
+  "id": "tools-apple-reminders",
+  "name": "Apple Reminders",
+  "version": "1.0.0",
+  "platform": ">=2.0 <3",
+  "app": "ask",
+  "os": ["macos"],
+  "author": "Dale Hassinger",
+  "license": "MIT",
+  "description": "Reminders lists as MCP tools (list, add, complete), for prompts such as 'Add milk to my Groceries list'. The host agent runs ask/agent/apple-mcp.py on the Mac.",
+  "requires": {"mac-host-agent": ">=1.0"},
+  "runtime": {"python": {}},
+  "permissions": {"host_agent": true, "apps": ["Reminders"], "write_tools": ["reminders_add", "reminders_complete"]},
+  "provides": {
+    "tools": [
+      {
+        "name": "apple",
+        "transport": "stdio",
+        "runs_on": "host",
+        "command": "python3",
+        "args": ["~/Library/Application Support/ask-host-agent/apple-mcp.py"],
+        "hint": "The agent installers copy apple-mcp.py there; macOS doesn't let the agent read ~/Documents."
+      }
+    ]
+  }
+}

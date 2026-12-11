@@ -1,0 +1,24 @@
+{
+  "kind": "vcommunity-ask-saved-prompts",
+  "version": 1,
+  "items": [
+    {
+      "name": "VCF two-site diagram",
+      "prompt": "Using my shape library and the draw.io tool, draw a VMware Cloud Foundation diagram titled {Title=VCF Two Site Design}.\n\nThe outside box is a VCF Private Cloud container named {PrivateCloud=Example Private Cloud}.\nInside it is a VCF Fleet container named {Fleet=Fleet 01}.\nThe top row inside the fleet shows VCF Operations, VCF Automation and Fleet Management, left to right.\nUnder them are two VCF Instance containers side by side, named {Instance1=Site A} and {Instance2=Site B}.\n\nEach instance holds two containers side by side.\nOn the left is a Management Domain container named {MgmtDomain=Management Domain}. It holds vCenter Server, NSX Manager, SDDC Manager, VCF Management Services and a vSphere Cluster icon.\nOn the right is a Workload Domain container named {WorkloadDomain=Workload Domain 01}. It holds a vCenter Server icon on top, and under it a vSphere Cluster container named {Cluster=Cluster 01}.\nThe cluster container holds {Hosts=3} ESX Host icons named {HostNames=ESX01, ESX02, ESX03}, then vSAN and a Virtual Machine.\n\nPut the title above everything.\nUse only shapes from my shape library. Call create_diagram once and give me the link it returns.",
+      "scope": "mcp:drawio",
+      "tags": [
+        "vcf",
+        "diagram"
+      ]
+    },
+    {
+      "name": "VCF diagram questionnaire",
+      "prompt": "Fill in the answers below, then send the whole prompt. Leave an answer blank to skip that item.\n\nPrivate cloud name: Example Private Cloud\nFleet name: Fleet 01\nInstance 1 name: Site A\nInstance 2 name: Site B\nManagement domain name: Management Domain\nWorkload domain name: Workload Domain 01\nCluster name: Cluster 01\nNumber of ESX hosts in the cluster: 3\nShow vSAN in the cluster (yes or no): yes\nShow a virtual machine in the cluster (yes or no): yes\nFleet services to show: VCF Operations, VCF Automation, Fleet Management\nDiagram title: VCF Two Site Design\n\nUsing my shape library and the draw.io tool, draw a VMware Cloud Foundation diagram from the answers above.\n\nThe outside box is a VCF Private Cloud container named with the private cloud name.\nInside it is a VCF Fleet container named with the fleet name.\nThe top row inside the fleet shows the fleet services from the answers, left to right.\nUnder the services are two VCF Instance containers side by side, named with the instance 1 name and the instance 2 name.\n\nEach instance holds two containers side by side.\nOn the left is a Management Domain container named with the management domain name. It holds vCenter Server, NSX Manager, SDDC Manager, VCF Management Services and a vSphere Cluster icon.\nOn the right is a Workload Domain container named with the workload domain name. It holds a vCenter Server icon on top, and under it a vSphere Cluster container named with the cluster name.\nThe cluster container holds the number of ESX Host icons from the answers, then vSAN and a Virtual Machine if the answers say yes.\n\nPut the diagram title above everything.\nUse only shapes from my shape library. Call create_diagram once and give me the link it returns.",
+      "scope": "mcp:drawio",
+      "tags": [
+        "vcf",
+        "diagram"
+      ]
+    }
+  ]
+}

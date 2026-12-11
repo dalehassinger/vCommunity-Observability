@@ -23,3 +23,6 @@ vendor/pwsh/*
 # Test-only wheels for the Tekton smoke test (tekton/Start-VcoPipeline.ps1)
 vendor/test-wheels/*
 !vendor/test-wheels/README.md
+
+# Modules installed from zips (Modules page / inbox); see docs/modules/README.md
+modules-installed/

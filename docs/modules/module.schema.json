@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/dalehassinger/vCommunity-Observability/docs/modules/module.schema.json",
+  "title": "vCommunity module manifest (platform 2.0)",
+  "description": "module.yaml, module.yml or module.json of a vCommunity Observability or vCommunity Ask module. See docs/modules/README.md.",
+  "type": "object",
+  "required": ["id", "version", "platform", "app"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$", "description": "Unique module id: lowercase letters, digits and dashes"},
+    "name": {"type": "string", "description": "Title shown on the Modules page"},
+    "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+([-+].*)?$", "description": "Semantic version of the module"},
+    "platform": {"type": "string", "description": "Platform API range the module works with, e.g. \">=2.0 <3\" (also ^2.0, ~2.1, 2.x)"},
+    "app": {"enum": ["observability", "ask", "both"]},
+    "os": {"oneOf": [{"enum": ["linux", "macos", "windows"]}, {"type": "array", "items": {"enum": ["linux", "macos", "windows"]}}],
+           "description": "Only on these host OSes (empty = all). Elsewhere the module is listed but off"},
+    "description": {"type": "string"},
+    "author": {"type": "string"},
+    "license": {"type": "string", "description": "SPDX id, e.g. MIT"},
+    "homepage": {"type": "string"},
+    "enabled_by_default": {"type": "boolean", "default": true},
+    "requires": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": {"type": "string"}},
+        {"type": "array", "items": {"type": "string"}}
+      ],
+      "description": "Other modules this one needs: {id: version range} or [\"id >=1.0\"]"
+    },
+    "runtime": {"type": "object", "description": "python: {}, pwsh: {modules: [...]} (informational)"},
+    "permissions": {
+      "type": "object",
+      "description": "What the module reaches; shown on the Modules page",
+      "properties": {
+        "connections": {"type": "array", "items": {"type": "string"}},
+        "network": {"type": "array", "items": {"type": "string"}},
+        "ports": {"type": "array", "items": {"type": "string"}},
+        "files": {"type": "array", "items": {"type": "string"}},
+        "host": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "settings": {
+      "oneOf": [
+        {"type": "array", "items": {"type": "object", "required": ["key"],
+                                    "properties": {"key": {"type": "string"}, "default": {}, "title": {"type": "string"}}}},
+        {"type": "object"}
+      ]
+    },
+    "provides": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "collectors": {"type": "array", "items": {"type": "object", "required": ["name", "script"]}},
+        "services": {"type": "array", "items": {"type": "object", "required": ["name", "script"]}},
+        "tables": {"type": "object"},
+        "api": {"type": "array"},
+        "dashboards": {"type": "array"},
+        "exports": {"type": "array"},
+        "web": {"type": "string"},
+        "sources": {"type": "array", "items": {"type": "object", "required": ["name", "entry"]}},
+        "tools": {"type": "array", "items": {"type": "object", "required": ["name"],
+                  "properties": {"transport": {"enum": ["http", "stdio"]}, "url": {"type": "string"},
+                                 "command": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}},
+                                 "env": {"type": "object"}, "runs_on": {"enum": ["host"]}}}},
+        "prompts": {"type": "array", "items": {"type": "object"}},
+        "reports": {"type": "array", "items": {"type": "object", "required": ["name", "template"]}},
+        "delivery": {"type": "array", "items": {"type": "object", "required": ["name"]}}
+      }
+    }
+  }
+}

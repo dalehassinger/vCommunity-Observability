@@ -1,4 +1,4 @@
-"""pdf source: "Split into documents" (sources/pdf/fetch_pdf.py split_ranges, read_outline
+"""pdf source: "Split into documents" (modules/source-pdf/fetch_pdf.py split_ranges, read_outline
 and the documents a split sync prints). Builds small PDFs with pypdf, no OCR, no Ollama.
 Run from the ask/ folder:  python -m unittest discover -s tests -v
 """
@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
-FETCH = HERE / "sources" / "pdf" / "fetch_pdf.py"
+FETCH = HERE / "modules" / "source-pdf" / "fetch_pdf.py"
 spec = importlib.util.spec_from_file_location("fetch_pdf", FETCH)
 fetch_pdf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fetch_pdf)

@@ -31,14 +31,15 @@ from . import __version__
 from .links import follow_host
 from .config import SETTINGS, coerce, load_config
 from .db import DB
-from .indexer import NAME_RE, Indexer, discover_plugins
+from .indexer import NAME_RE, Indexer
+from .modules import Registry
 from . import llm
 from .ollama import OllamaError
 from . import applenotes, control, obsidian, drawio, drawio_libs, hostfolders, mcp, mcp_http, rag, syslog_out, websearch, webusage
 from .reports import Reports
 from .perf import SAMPLE_SECONDS, Sampler
 from .evalrun import MAX_PROMPTS, EvalRunner
-from . import routes_saved, routes_schedules
+from . import routes_modules, routes_saved, routes_schedules
 from . import saved as saved_mod
 from . import schedules as sched
 
@@ -128,6 +129,14 @@ def create_app() -> FastAPI:
     cfg = load_config()
     db = DB(cfg.data_dir / "ask.db")
 
+    # Modules (modules.py): zips in the inbox install first, then every module loads.
+    registry = Registry(cfg.modules_dirs, cfg.sources_dirs, cfg.installed_dir, inbox=cfg.inbox_dir,
+                        keys_dir=cfg.trusted_keys_dir, policy=cfg.unsigned_policy)
+    for row in registry.process_inbox():
+        (log.info if row["ok"] else log.error)("module inbox %s: %s", row["zip"], row.get("error") or "installed")
+    registry.load()
+    mcp.HIDDEN_MODULES = lambda: {m.id for m in registry.mods.values() if not m.available}
+
     def settings() -> dict[str, Any]:
         merged = dict(cfg.defaults)
         for k, v in db.get_settings().items():
@@ -136,10 +145,21 @@ def create_app() -> FastAPI:
                     merged[k] = coerce(SETTINGS[k]["type"], v)
                 except (TypeError, ValueError):
                     pass
+        # MCP servers over HTTP: the ones typed on the MCP tools page, then those of tools
+        # modules (a name typed on the page wins).
+        user = merged.get("mcp_http_servers") or ""
+        merged["mcp_http_user"] = user
+        typed = {ln.split("=", 1)[0].strip() for ln in user.splitlines() if "=" in ln}
+        extra = [ln for ln in registry.http_tools().splitlines() if ln.split("=", 1)[0].strip() not in typed]
+        merged["mcp_http_servers"] = "\n".join([x for x in [user.strip()] if x] + extra)
+        # The host agent is a macOS module: off, missing or on another OS = no agent at all.
+        hm = registry.mods.get("mac-host-agent")
+        if not (hm and hm.available):
+            merged["agent_url"] = ""
         return merged
 
     def plugins():
-        return discover_plugins(cfg.sources_dirs)
+        return registry.sources()
 
     indexer = Indexer(db, cfg.data_dir, plugins, settings)
     drawio.init(cfg.data_dir / "diagrams")
@@ -228,6 +248,11 @@ def create_app() -> FastAPI:
     templates.env.globals["sync_when"] = sched.sync_when
     reports = Reports(cfg.data_dir / "reports", templates.env, shared_dir(), HERE / "static")
     rag.REPORTS = reports
+
+    def report_template() -> dict[str, Any] | None:
+        key = settings().get("report_template") or ""
+        return next((t for t in registry.report_templates() if t["key"] == key), None) if key else None
+    reports.template_for = report_template
     usage = webusage.Usage(db)
     webusage.RECORDER = usage.record
     webusage.MONTH_COST = usage.month_cost
@@ -318,6 +343,7 @@ def create_app() -> FastAPI:
     evaluator = EvalRunner(db, settings, scope_list)
     # Scheduled prompts: answered on a schedule and emailed (Scheduled prompts page).
     schedules = sched.Schedules(db, settings, split_scope, indexer, reports, scheduler)
+    schedules.delivery = registry.delivery
     # Saved prompts: a prompt with its sources, asked again with one click.
     saved = saved_mod.Saved(db)
 
@@ -449,7 +475,7 @@ def create_app() -> FastAPI:
                 t["policy"] = mcp.policy_of(policy, srv["name"], t)
                 t["read_only"] = mcp.read_only(t)
         return {**info, "agent_url": s["agent_url"], "agent_token_set": bool(os.environ.get("ASK_AGENT_TOKEN")),
-                "http_servers": s["mcp_http_servers"], "drawio_editor_url": s.get("drawio_editor_url") or "",
+                "http_servers": s["mcp_http_user"], "module_servers": registry.tool_modules(), "drawio_editor_url": s.get("drawio_editor_url") or "",
                 "drawio_open": s.get("drawio_open") or "editor", "drawio_libs": drawio_libs.summary(),
                 "max_rounds": s["mcp_max_rounds"], "result_chars": s["mcp_result_chars"]}
 
@@ -1131,8 +1157,15 @@ def create_app() -> FastAPI:
                              usable_scopes=usable_scopes, require_admin=require_admin, require_token=require_token,
                              same_origin=same_origin,
                              schedules=schedules, saved=saved)
+    shared.registry, shared.cfg = registry, cfg
     routes_schedules.register(app, shared)
     routes_saved.register(app, shared)
+    routes_modules.register(app, shared)
+    try:
+        for name in routes_modules.seed_prompts(db, registry, saved):
+            log.info("prompt pack: added saved prompt %r", name)
+    except Exception:  # noqa: BLE001 - a bad prompt pack must not stop Ask
+        log.exception("prompt packs")
 
     @app.get("/api/health", tags=["core"])
     def health():

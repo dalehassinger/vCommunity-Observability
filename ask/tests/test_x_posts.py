@@ -1,4 +1,4 @@
-"""x-posts source plug-in (sources/x-posts/fetch_x.py) against the stand-in X API
+"""x-posts source plug-in (modules/source-x-posts/fetch_x.py) against the stand-in X API
 (scripts/fake_x.py): accounts, one combined query, since_id on later syncs, keep_days,
 token and rate-limit errors. No network, no Ollama.
 
@@ -16,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE / "scripts"))
-sys.path.insert(0, str(HERE / "sources" / "x-posts"))
+sys.path.insert(0, str(HERE / "modules" / "source-x-posts"))
 sys.path.insert(0, str(HERE))
 
 import fetch_x  # noqa: E402
@@ -50,7 +50,7 @@ class XPosts(unittest.TestCase):
         o = {"accounts": ["@bpatvmware", "https://x.com/vcrocs"], "api_url": f"http://127.0.0.1:{PORT}", **opts}
         env = {**os.environ, "ASK_SOURCE_OPTIONS": json.dumps(o), "ASK_SOURCE_WORKDIR": self.tmp.name,
                "ASK_SOURCE_STATE": json.dumps(state or {}), "X_BEARER_TOKEN": token}
-        p = subprocess.run([sys.executable, str(HERE / "sources" / "x-posts" / "fetch_x.py")], env=env,
+        p = subprocess.run([sys.executable, str(HERE / "modules" / "source-x-posts" / "fetch_x.py")], env=env,
                            capture_output=True, text=True, timeout=30)
         return p.returncode, (json.loads(p.stdout) if p.returncode == 0 else None), p.stderr
 

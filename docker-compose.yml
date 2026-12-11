@@ -21,7 +21,9 @@ services:
     volumes:
       - ./data:/app/data                                  # SQLite files survive upgrades
       - ./exports:/app/exports                            # scheduled exports land here (Settings page)
-      - ./extra-modules:/modules                          # drop new or patched modules here
+      - ./extra-modules:/modules                          # drop new or patched module folders here
+      - ./modules-installed:/app/modules-installed        # modules installed from zips (Modules page) + inbox/observability
+      - ./config/trusted-keys:/app/config/trusted-keys:ro # public keys of module signers this site trusts
       - ./config/config.yaml:/app/config/config.yaml:ro
       - ./control:/app/control                            # Apps on / off switches, shared with vco-ask
     environment:
@@ -30,6 +32,13 @@ services:
       VCO_ASK_URL: ${VCO_ASK_URL:-http://localhost:8081}   # sidebar link to vCommunity Ask (empty = hide)
       VCO_ASK_INTERNAL_URL: http://vco-ask:8081           # Apple HomeView's Ask page reads answers here (with ASK_API_TOKEN)
       VCO_SYSLOG_HOST_PORT: ${SYSLOG_PORT:-514}             # shown in the Logs setup examples
+      VCO_HOST_HOME: ${HOME:-}                            # tells modules the computer's OS (os: [macos] modules)
+      VCO_UNSIGNED_MODULES: ${UNSIGNED_MODULES:-allow}    # allow | data-only | deny (modules not signed by a trusted key)
+      VCO_MODULE_CATALOG: ${MODULE_CATALOG:-}             # catalog.json path or https URL for "Browse the catalog"
+      # Module runner (compose profile "runner"): installed modules' code runs there, not here.
+      VCO_RUNNER_URL: ${RUNNER_URL:-}            # http://vco-runner:8090 with --profile runner
+      VCO_RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      VCO_RUNNER_CREDENTIALS: ${RUNNER_CREDENTIALS:-}   # module ids (or *) that get connection credentials there
       # TZ: America/New_York                              # default time zone offered for scheduled exports
     restart: unless-stopped
     init: true               # tiny init (tini) reaps finished collector subprocesses and passes stop signals
@@ -49,8 +58,15 @@ services:
       # Ollama runs on the Mac itself (it uses the GPU there). Rancher Desktop (moby)
       # and Docker Desktop reach the Mac at host.docker.internal.
       ASK_OLLAMA_URL: ${ASK_OLLAMA_URL:-http://host.docker.internal:11434}
-      # MCP servers Ask calls over HTTP (MCP tools page wins): the draw.io MCP container below.
-      ASK_MCP_HTTP_SERVERS: ${ASK_MCP_HTTP_SERVERS:-drawio=http://drawio-mcp:3001/mcp}
+      # MCP servers Ask calls over HTTP besides those of tools modules (the draw.io MCP container below
+      # comes from the tools-drawio module; ASK_DRAWIO_MCP_URL moves it). The MCP tools page wins.
+      ASK_MCP_HTTP_SERVERS: ${ASK_MCP_HTTP_SERVERS:-}
+      ASK_UNSIGNED_MODULES: ${UNSIGNED_MODULES:-allow}    # allow | data-only | deny, as for vco
+      ASK_MODULE_CATALOG: ${MODULE_CATALOG:-}             # catalog.json path or https URL
+      # Module runner (compose profile "runner"): installed modules' code runs there, not here.
+      ASK_RUNNER_URL: ${RUNNER_URL:-}            # http://vco-runner:8090 with --profile runner
+      VCO_RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      VCO_RUNNER_CREDENTIALS: ${RUNNER_CREDENTIALS:-}   # module ids (or *) that get connection credentials there
       # "Open in draw.io" links go to the local draw.io editor below, not app.diagrams.net
       # (the address your browser opens; MCP tools page wins; empty = public editor).
       ASK_DRAWIO_URL: ${ASK_DRAWIO_URL:-http://localhost:8082}
@@ -78,7 +94,9 @@ services:
       - "${ASK_SHARE_2:-./ask-obsidian}:/host/2:ro"
       - "${ASK_SHARE_3:-./ask-obsidian}:/host/3:ro"
       - "${ASK_SHARE_4:-./ask-obsidian}:/host/4:ro"
-      - ./ask-sources:/sources                 # optional: extra or patched source plug-ins
+      - ./ask-sources:/sources                 # optional: extra or patched module folders (old source.yaml plug-ins work too)
+      - ./modules-installed:/app/modules-installed   # modules installed from zips (Modules page) + inbox/ask
+      - ./config/trusted-keys:/app/config/trusted-keys:ro   # public keys of module signers this site trusts
       - ./exports:/exports:ro                  # the dashboards' exports, read by "spreadsheet" sources
       - ./control:/app/control                 # Apps on / off switches, shared with vco
       - ./drawio-libs:/app/drawio-libs:ro      # your draw.io shape libraries (*.xml) for diagrams Ask makes
@@ -111,5 +129,33 @@ services:
       # Your shape libraries, served by the editor itself at /drawio-libs/<file>. The editor's
       # Content-Security-Policy only lets it load files from its own address, not from Ask.
       - ./drawio-libs:/usr/local/tomcat/webapps/draw/drawio-libs:ro
+    restart: unless-stopped
+    init: true
+
+  # Module runner (optional): runs the code of modules installed from zips (collectors and
+  # delivery scripts) in their own container with no credentials, keys or app data. Start it with
+  #   RUNNER_URL=http://vco-runner:8090 RUNNER_TOKEN=<random 32+ chars> in .env, then
+  #   docker compose --profile runner up -d
+  # Credentials (for example vCenter) reach it only for module ids listed in RUNNER_CREDENTIALS.
+  vco-runner:
+    profiles: [runner]
+    image: vcommunity-observability:core-pwsh-0.1.0
+    container_name: vco-runner
+    command: ["python", "-m", "core.modkit.runner_server"]
+    environment:
+      VCO_RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      VCO_RUNNER_MODULES: /app/modules-installed
+    volumes:
+      - ./modules-installed:/app/modules-installed:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health')"]
+      interval: 30s
+      timeout: 5s
     restart: unless-stopped
     init: true

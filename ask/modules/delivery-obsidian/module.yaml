@@ -1,0 +1,16 @@
+# Scheduled prompt answers (and the Save to Obsidian button) as new Markdown notes in the
+# Obsidian notes folder (OBSIDIAN_WRITE_ROOT, Settings > Obsidian notes folder).
+id: delivery-obsidian
+name: Obsidian delivery
+version: 1.0.0
+platform: ">=2.0 <3"
+app: ask
+author: Dale Hassinger
+license: MIT
+description: Saves scheduled prompt answers as Markdown notes in your Obsidian vault.
+permissions:
+  files: [/obsidian-rw]
+provides:
+  delivery:
+    - name: obsidian
+      title: Obsidian

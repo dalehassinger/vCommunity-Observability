@@ -12,6 +12,10 @@ ARG PYTHON_IMAGE=python:3.13-slim
 FROM ${PYTHON_IMAGE} AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
+# ssh-keygen checks module signatures offline (core/modkit/trust.py).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends openssh-client \
+ && rm -rf /var/lib/apt/lists/*
 
 # PowerShell 7 + PowerCLI, built once and cached. No Python deps or app code here on purpose.
 FROM base AS pwsh
@@ -100,7 +104,9 @@ COPY README.md ./README.md
 COPY docs/screenshots ./docs/screenshots
 # Make app files readable whatever permissions they had on the build machine.
 RUN chmod -R a+rX /app \
- && useradd --system --uid 10001 vco && mkdir -p /app/data /app/exports /modules && chown -R vco /app/data /app/exports /modules
+ && useradd --system --uid 10001 vco \
+ && mkdir -p /app/data /app/exports /modules /app/modules-installed/observability /app/modules-installed/inbox/observability /app/config/trusted-keys \
+ && chown -R vco /app/data /app/exports /modules /app/modules-installed
 USER vco
 EXPOSE 8080 5514/udp 5514/tcp
 VOLUME ["/app/data", "/app/exports", "/modules"]
@@ -120,7 +126,9 @@ COPY README.md ./README.md
 COPY docs/screenshots ./docs/screenshots
 # Make app files readable whatever permissions they had on the build machine.
 RUN chmod -R a+rX /app \
- && useradd --system --uid 10001 vco && mkdir -p /app/data /app/exports /modules && chown -R vco /app/data /app/exports /modules
+ && useradd --system --uid 10001 vco \
+ && mkdir -p /app/data /app/exports /modules /app/modules-installed/observability /app/modules-installed/inbox/observability /app/config/trusted-keys \
+ && chown -R vco /app/data /app/exports /modules /app/modules-installed
 USER vco
 EXPOSE 8080 5514/udp 5514/tcp
 VOLUME ["/app/data", "/app/exports", "/modules"]

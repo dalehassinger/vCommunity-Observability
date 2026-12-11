@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Modules · vCommunity Ask{% endblock %}
+{% block head %}<link rel="stylesheet" href="/shared/mac-ui.css?v={{ asset_v }}">{% endblock %}
+{% block body %}
+<div class="mac-ui">
+<div class="page-head">
+  <div>
+    <div class="breadcrumb">Administration</div>
+    <h1>Modules</h1>
+    <p class="subtle">Everything Ask can be extended with is a module: knowledge source types, MCP tools, prompt packs,
+      report templates and delivery channels for scheduled prompts. Switch a module off to hide what it adds (at once);
+      install a zip to add or update one (after a restart). Platform API {{ mods.platform_api }} · this computer:
+      {{ mods.host_os }} · unsigned modules: <strong>{{ mods.policy }}</strong>. See <a href="/about#modules">Modules in About</a>.</p>
+  </div>
+</div>
+{% include "_token.html" %}
+<div id="mod-msg" role="status"></div>
+{% if mods.restart_needed %}<div class="alert alert-warning">Module changes are saved.
+  <button type="button" class="btn btn-primary btn-sm" data-act="/ui/modules/restart">Restart to load</button>
+  <span class="subtle">Ask stops and Docker starts it again (about 10 seconds).</span></div>{% endif %}
+{% for r in inbox %}<div class="alert {{ 'alert-success' if r.ok else 'alert-danger' }}">Inbox: {{ r.zip }}: {{ ('installed ' ~ r.id ~ ' ' ~ r.version ~ ' (' ~ r.trust_label ~ ')') if r.ok else r.error }}</div>{% endfor %}
+
+<div class="card">
+  <div class="card-header">Add or update a module</div>
+  <div class="card-block">
+    <div class="install-row">
+      <input type="file" id="mod-zip" accept=".zip,application/zip" aria-label="Module zip">
+      <button type="button" class="btn btn-primary btn-sm" id="mod-install">Install</button>
+      {% if catalog.catalog %}<a class="btn btn-outline btn-sm" href="/modules?catalog=1#catalog">Browse the catalog</a>{% endif %}
+    </div>
+    <p class="subtle">Or drop zips into <code>{{ inbox_dir }}</code> (./modules-installed/inbox/ask on the computer); they install at the next start.
+      Installed modules live in <code>{{ installed_dir }}</code>; the last 3 versions stay for rollback.</p>
+    {% if catalog['items'] is not none %}
+    <h3 id="catalog">Catalog{% if catalog.name %}: {{ catalog.name }}{% endif %}</h3>
+    {% if catalog.error %}<div class="alert alert-warning">Could not read the catalog {{ catalog.catalog }}: {{ catalog.error }}</div>{% endif %}
+    {% if catalog['items'] %}<table class="datagrid">
+      <thead><tr><th>Module</th><th>Version</th><th>Author</th><th>License</th><th>Runs code</th><th>Signed</th><th></th></tr></thead>
+      <tbody>{% for c in catalog['items'] %}<tr><td><strong>{{ c.name }}</strong> <span class="subtle">{{ c.id }}</span><div class="subtle" style="font-size:12px">{{ c.description }}</div></td>
+        <td>{{ c.version }}{% if c.installed %}<div class="subtle" style="font-size:12px">installed {{ c.installed }}</div>{% endif %}</td>
+        <td>{{ c.author }}</td><td>{{ c.license }}</td><td>{{ 'yes' if c.runs_code else 'no' }}</td><td>{{ 'yes' if c.signed else 'no' }}</td>
+        <td>{% if not c.installed or c.update %}<button type="button" class="btn btn-outline btn-sm" data-act="/ui/modules/catalog/{{ c.id }}">{{ 'Update' if c.update else 'Install' }}</button>{% endif %}</td></tr>{% endfor %}</tbody>
+    </table>{% elif not catalog.error %}<p class="subtle">The catalog has no Ask modules.</p>{% endif %}
+    {% endif %}
+  </div>
+</div>
+
+{% if mods.report_templates %}
+<div class="card">
+  <div class="card-header">Report template</div>
+  <div class="card-block">
+    <label for="mod-report">New HTML reports use</label>
+    <select id="mod-report">
+      <option value="">Standard (built in)</option>
+      {% for t in mods.report_templates %}<option value="{{ t.key }}" {{ 'selected' if t.key == mods.report_template }}>{{ t.title }} ({{ t.module }})</option>{% endfor %}
+    </select>
+  </div>
+</div>
+{% endif %}
+
+<div class="card" id="mod-list">
+  <div class="card-header">Modules ({{ mods['items'] | length }})</div>
+  <table class="datagrid mod-table">
+    <thead><tr><th>Module</th><th>Adds</th><th>From</th><th>Trust</th><th>On</th><th></th></tr></thead>
+    <tbody>
+    {% for m in mods['items'] %}
+      <tr id="m-{{ m.id }}" class="{{ 'is-off' if not m.enabled }}">
+        <td><strong>{{ m.name }}</strong> <span class="badge" style="margin:0">v{{ m.version }}</span>
+          {% if m.runs_code %}<span class="badge badge-warning" title="Runs Python or PowerShell code">runs code</span>{% endif %}
+          <div class="subtle mod-meta">{{ m.id }}{% if m.author %} · by {{ m.author }}{% endif %}{% if m.license %} · {{ m.license }}{% endif %}{% if m.os %} · {{ m.os | join(' / ') }} only{% endif %}{% for k, v in m.permissions.items() %} · {{ k }}: {{ v | join(', ') if v is iterable and v is not string else v }}{% endfor %}</div>
+          {% if m.description %}<div class="subtle" style="font-size:12px">{{ m.description }}</div>{% endif %}
+          {% for p in m.problems %}<div class="alert alert-danger" style="margin:4px 0 0">{{ p }}</div>{% endfor %}
+          {% for w in m.warnings %}<div class="subtle" style="font-size:12px">Note: {{ w }}</div>{% endfor %}</td>
+        <td>{{ m.parts | join(', ') }}</td>
+        <td>{{ {'built-in': 'built in', 'extra': 'ask-sources folder', 'installed': 'installed'}[m.origin] }}
+          {% if m.versions | length > 1 %}<div><select class="mod-version" data-module="{{ m.id }}" aria-label="Version of {{ m.name }}">{% for v in m.versions %}<option {{ 'selected' if v == m.version }}>{{ v }}</option>{% endfor %}</select></div>{% endif %}</td>
+        <td><span class="badge {{ 'badge-success' if m.signed else '' }}" style="margin:0">{{ m.trust_label }}</span></td>
+        <td><button type="button" class="switch {{ 'on' if m.enabled }}" role="switch" aria-checked="{{ 'true' if m.enabled else 'false' }}"
+              data-toggle="{{ m.id }}" data-on="{{ 0 if m.enabled else 1 }}" aria-label="{{ m.name }} on or off"><span></span></button></td>
+        <td style="white-space:nowrap">{% if m.origin == 'installed' %}
+          {% if m.versions | length > 1 %}<button type="button" class="link-btn" data-act="/ui/modules/{{ m.id }}/version/rollback">Roll back</button> · {% endif %}
+          <button type="button" class="link-btn" data-act="/ui/modules/{{ m.id }}/version/remove" data-confirm="Remove {{ m.name }} and all its installed versions?">Remove</button>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+</div>
+<script src="/static/admin.js?v={{ asset_v }}"></script>
+<script>
+(function () {
+  'use strict';
+  var msg = document.getElementById('mod-msg');
+  function show(ok, text) { msg.className = 'alert ' + (ok ? 'alert-success' : 'alert-danger'); msg.textContent = text; msg.scrollIntoView({block: 'nearest'}); }
+  function token() { var el = document.getElementById('api-token'); if (el && el.value) return el.value; try { return localStorage.getItem('ask-token') || ''; } catch (e) { return ''; } }
+  async function raw(url, body, ctype) {
+    var r = await fetch(url, {method: 'POST', headers: Object.assign({'X-API-Key': token()}, ctype ? {'Content-Type': ctype} : {}), body: body || null});
+    var d = {}; try { d = await r.json(); } catch (e) {}
+    if (!r.ok) throw new Error(d.detail || ('HTTP ' + r.status));
+    return d;
+  }
+  function after(d) {
+    if (d.restarting) {
+      show(true, 'Restarting… this page reloads in a few seconds.');
+      var n = 0, t = setInterval(function () { n++; fetch('/api/health').then(function (r) { if (r.ok && n > 2) { clearInterval(t); location.replace('/modules'); } }).catch(function () {}); }, 2000);
+      return;
+    }
+    location.reload();
+  }
+  document.getElementById('mod-install').addEventListener('click', function () {
+    var f = document.getElementById('mod-zip').files[0];
+    if (!f) { show(false, 'Pick a module zip first.'); return; }
+    raw('/ui/modules/install?filename=' + encodeURIComponent(f.name), f, 'application/zip').then(after).catch(function (e) { show(false, e.message); });
+  });
+  document.addEventListener('click', async function (ev) {
+    var b = ev.target.closest('[data-act],[data-toggle]');
+    if (!b) return;
+    if (b.dataset.confirm && window.vcoConfirm && !(await vcoConfirm(b.dataset.confirm, {ok: 'Remove', danger: true}))) return;
+    var url = b.dataset.act || ('/ui/modules/' + b.dataset.toggle + '/enabled?on=' + (b.dataset.on === '1'));
+    raw(url).then(after).catch(function (e) { show(false, e.message); });
+  });
+  document.querySelectorAll('select.mod-version').forEach(function (s) {
+    s.addEventListener('change', function () { raw('/ui/modules/' + s.dataset.module + '/version/activate?version=' + encodeURIComponent(s.value)).then(after).catch(function (e) { show(false, e.message); }); });
+  });
+  var rt = document.getElementById('mod-report');
+  if (rt) rt.addEventListener('change', function () { AskAdmin.post('/ui/modules/report-template', {key: rt.value}).then(function () { show(true, 'New reports use ' + rt.options[rt.selectedIndex].text + '.'); }).catch(function (e) { show(false, e.message); }); });
+})();
+</script>
+{% endblock %}

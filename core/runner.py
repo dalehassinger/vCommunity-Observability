@@ -30,6 +30,7 @@ import tempfile
 from pathlib import Path
 
 from .config import Config
+from .modkit import runner_client
 from .errors import clean
 from .modules import Collector, Export, Module
 from .storage import Storage, utcnow
@@ -44,13 +45,20 @@ def _command(c: Collector | Export) -> list[str]:
     return ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(c.script)]
 
 
-def _env(cfg: Config, mod: Module, c: Collector) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("VCO_")}
+def in_runner(cfg: Config, mod: Module) -> bool:
+    """Installed modules run in the module runner container when VCO_RUNNER_URL is set."""
+    return getattr(mod, "origin", "") == "installed" and runner_client.configured(getattr(cfg, "runner_url", ""))
+
+
+def _env(cfg: Config, mod: Module, c: Collector, *, base: dict[str, str] | None = None,
+         credentials: bool = True) -> dict[str, str]:
+    env = dict(base) if base is not None else {k: v for k, v in os.environ.items() if not k.startswith("VCO_")}
     env["VCO_MOCK"] = "1" if cfg.mock else "0"
     env["VCO_MODULE"] = mod.name
     env["VCO_SETTINGS"] = json.dumps(mod.settings)
-    # Only the connections the collector asked for are passed in.
-    for conn_name in c.connections:
+    # Only the connections the collector asked for are passed in (in the runner, only for
+    # modules listed in VCO_RUNNER_CREDENTIALS).
+    for conn_name in (c.connections if credentials else []):
         conn = cfg.connections.get(conn_name) or {}
         if conn_name == "vcenter":
             instances = selected_instances(normalize_vcenter(conn), mod.settings)
@@ -125,16 +133,25 @@ def run_collector(cfg: Config, storage: Storage, mod: Module, c: Collector) -> d
     os.close(out_fd)
     out_file = Path(out_name)
     try:
-        env = _env(cfg, mod, c)
-        env["VCO_OUTPUT_FILE"] = str(out_file)
-        proc = subprocess.run(
-            _command(c),
-            cwd=mod.path,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=c.timeout_seconds,
-        )
+        if in_runner(cfg, mod):
+            env = _env(cfg, mod, c, base={}, credentials=runner_client.wants_credentials(mod.name))
+            r = runner_client.run(cfg.runner_url, app="observability", folder=Path(mod.path),
+                                  script=Path(c.script).resolve().relative_to(Path(mod.path).resolve()).as_posix(),
+                                  runtime="python" if c.language == "python" else "pwsh",
+                                  env=env, timeout=c.timeout_seconds, output_file=True)
+            proc = subprocess.CompletedProcess([], r.get("returncode", 1), r.get("stdout", ""), r.get("stderr", ""))
+            out_file.write_text(r.get("output") or "")
+        else:
+            env = _env(cfg, mod, c)
+            env["VCO_OUTPUT_FILE"] = str(out_file)
+            proc = subprocess.run(
+                _command(c),
+                cwd=mod.path,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=c.timeout_seconds,
+            )
         if proc.returncode != 0:
             raise RuntimeError(
                 (proc.stderr.strip() or proc.stdout.strip())[-1500:] or f"exit code {proc.returncode}"

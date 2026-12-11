@@ -60,7 +60,9 @@ def register(app: FastAPI, ctx: SimpleNamespace) -> None:
                     show_form=bool(current) or new, frequencies=sched.FREQUENCIES, weekdays=sched.WEEKDAYS,
                     default_tz=sched.DEFAULT_TZ, mcp_servers=mcp.quick_servers(s["agent_url"], s["mcp_http_servers"]),
                     web_search=websearch.status(s), brave_search=websearch.brave_status(s), local_fetch=websearch.local_status(s),
-                    mail_token=bool(sched.Notifier.token()))
+                    mail_token=bool(sched.Notifier.token()),
+                    channels={d["name"] for d in schedules.delivery()} if schedules.delivery else set(sched.BUILTIN_CHANNELS),
+                    extra_channels=[d for d in schedules.delivery() if not d["builtin"]] if schedules.delivery else [])
 
     @app.get("/ui/schedules", include_in_schema=False)
     def ui_schedules():

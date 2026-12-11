@@ -28,6 +28,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 if [ "$UNINSTALL" = 1 ]; then
   rm -f "$PLIST" "$APP_DIR/ask-host-agent.py"
+  rm -rf "$APP_DIR/modules"
   echo "Removed the Ask host agent. The token is still in $TOKEN_FILE."
   exit 0
 fi
@@ -39,6 +40,11 @@ PY="$(command -v python3 || true)"
 mkdir -p "$APP_DIR" "$TOKEN_DIR" "$(dirname "$PLIST")" "$(dirname "$LOG")"
 cp "$HERE/ask-host-agent.py" "$APP_DIR/"
 cp "$HERE/apple-mcp.py" "$APP_DIR/"   # Apple Reminders MCP server (the agent may not read ~/Documents)
+# Tools modules (stdio MCP servers that run here): built-in ask/modules plus modules installed
+# on Ask's Modules page. Copied next to the agent because it may not read ~/Documents.
+# Run this installer again after installing or updating a tools module.
+"$PY" "$APP_DIR/ask-host-agent.py" --copy-modules "$APP_DIR/modules" \
+  --modules-dir "$HERE/../modules" --modules-dir "$HERE/../../modules-installed/ask"
 if [ ! -f "$TOKEN_FILE" ]; then
   (umask 077; openssl rand -hex 32 > "$TOKEN_FILE")
 fi

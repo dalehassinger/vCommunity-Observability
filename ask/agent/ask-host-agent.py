@@ -13,6 +13,8 @@ macOS sources (no sudo): top (CPU), vm_stat + sysctl (memory, pressure, swap), i
 macmon (https://github.com/vladkens/macmon, MIT) for temperature and power if installed.
 
 MCP bridge: the MCP servers listed in ~/.config/ask-host-agent/mcp.json (or --mcp-config;
+plus the stdio tools of Ask modules (modules/ next to this script, copied there by the
+installers; see --modules-dir);
 the same format as an .mcp.json file) run here, on the host, and Ask calls their tools:
   GET  /mcp[?wait=0]           servers, their tools and errors (starts them when needed;
                                wait=0 answers at once and starts them in the background)
@@ -48,7 +50,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 MAC = sys.platform == "darwin"
 
 
@@ -518,39 +520,167 @@ class McpServer:
         return {"name": self.name, "running": self.running(), "starting": self.starting, "error": self.error,
                 "command": " ".join([str(self.spec.get("command", ""))] + [str(a) for a in self.spec.get("args") or []]),
                 "server": self.info, "tools": self.tools, "stderr": self.stderr[-15:],
-                "started": self.started, "changed": self.changed()}
+                "started": self.started, "changed": self.changed(), "module": self.spec.get("module", "")}
+
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def default_modules_dirs() -> list:
+    """Where tools modules are: modules/ next to this script (the installers copy the Ask
+    modules that have stdio tools there, because macOS may not let the agent read
+    ~/Documents), or ask/modules when the agent runs from the repository."""
+    return [d for d in (os.path.join(HERE, "modules"), os.path.join(os.path.dirname(HERE), "modules")) if os.path.isdir(d)]
+
+
+def host_os() -> str:
+    s = platform.system().lower()
+    return {"darwin": "macos", "windows": "windows"}.get(s, "linux")
+
+
+def _expand(value, module_dir: str) -> str:
+    v = str(value).replace("${MODULE_DIR}", module_dir)
+    v = ENV_REF.sub(lambda m: os.environ.get(m.group(1)) or (m.group(2) or ""), v)
+    return os.path.expanduser(v)
+
+
+def _read_manifest(folder: str):
+    """module.json (always) or module.yaml (when PyYAML is installed) of a module folder."""
+    for name in ("module.json", "module.yaml", "module.yml"):
+        f = os.path.join(folder, name)
+        if not os.path.isfile(f):
+            continue
+        try:
+            if name.endswith(".json"):
+                return json.load(open(f, encoding="utf-8")), f
+            import yaml  # noqa: PLC0415 - optional on the host
+            return yaml.safe_load(open(f, encoding="utf-8")), f
+        except ImportError:
+            return None, f
+        except (OSError, ValueError) as e:
+            print(f"module {folder}: {e}", file=sys.stderr, flush=True)
+            return None, f
+    return None, None
+
+
+def module_folders(dirs: list) -> list:
+    """Module folders under each dir: plain folders, or for an installed module (<id>/active
+    names the version) the active version's folder."""
+    out = []
+    for base in dirs:
+        if not os.path.isdir(base):
+            continue
+        for name in sorted(os.listdir(base)):
+            d = os.path.join(base, name)
+            if name.startswith(".") or not os.path.isdir(d):
+                continue
+            act = os.path.join(d, "active")
+            if os.path.isfile(act):
+                v = open(act, encoding="utf-8").read().strip()
+                if v and os.path.isdir(os.path.join(d, v)):
+                    out.append(os.path.join(d, v))
+            else:
+                out.append(d)
+    return out
+
+
+def module_servers(dirs: list) -> dict:
+    """stdio MCP servers from Ask modules (`provides: tools:` with transport stdio and
+    runs_on host): {name: spec}. Modules made for another OS are left out. Switching a
+    module off on Ask's Modules page hides its server in Ask (Ask filters by "module")."""
+    specs: dict = {}
+    for folder in module_folders(dirs):
+        m, _ = _read_manifest(folder)
+        if not isinstance(m, dict) or m.get("app") not in ("ask", "both"):
+            continue
+        oses = m.get("os") or []
+        oses = [oses] if isinstance(oses, str) else oses
+        if oses and host_os() not in oses:
+            continue
+        for t in (m.get("provides") or {}).get("tools") or []:
+            if not isinstance(t, dict) or t.get("transport", "http") != "stdio" or t.get("runs_on", "host") != "host":
+                continue
+            if not t.get("name") or not t.get("command"):
+                continue
+            specs[t["name"]] = {"type": "stdio", "command": _expand(t["command"], folder),
+                                "args": [_expand(a, folder) for a in t.get("args") or []],
+                                "env": {k: _expand(v, folder) for k, v in (t.get("env") or {}).items()},
+                                "module": str(m.get("id") or "")}
+    return specs
+
+
+def _has_host_tools(m) -> bool:
+    return isinstance(m, dict) and any(
+        isinstance(t, dict) and t.get("transport", "http") == "stdio" and t.get("runs_on", "host") == "host"
+        for t in (m.get("provides") or {}).get("tools") or [])
+
+
+def copy_tool_modules(src_dirs: list, dest: str) -> list:
+    """Copy the module folders that have stdio host tools from src_dirs into dest (the
+    installers use this: dest is modules/ next to the installed agent). Each copy replaces the
+    old one; modules no longer offered are removed from dest. Returns the module ids copied."""
+    import shutil  # noqa: PLC0415
+    os.makedirs(dest, exist_ok=True)
+    copied = []
+    for folder in module_folders(src_dirs):
+        m, _ = _read_manifest(folder)
+        if not _has_host_tools(m):
+            continue
+        mid = str(m.get("id") or os.path.basename(folder))
+        target = os.path.join(dest, mid)
+        if os.path.isdir(target):
+            shutil.rmtree(target)
+        shutil.copytree(folder, target, ignore=shutil.ignore_patterns(".deps", "__pycache__", "*.pyc"))
+        if mid not in copied:
+            copied.append(mid)
+    for name in os.listdir(dest):
+        d = os.path.join(dest, name)
+        if os.path.isdir(d) and name not in copied and not name.startswith("."):
+            shutil.rmtree(d)
+    return copied
 
 
 class McpHub:
-    """The servers of one config file. The file is read again when it changes."""
+    """The servers of one config file plus those of tools modules. Both are read again when
+    they change; a server in the config file wins over a module's server of the same name."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, modules_dirs: list | None = None):
         self.path = path
         self.mtime = None
         self.servers: dict = {}
         self.error = ""
         self.lock = threading.Lock()
+        self.modules_dirs = modules_dirs if modules_dirs is not None else default_modules_dirs()
+
+    def _signature(self):
+        files = [self.path]
+        for folder in module_folders(self.modules_dirs):
+            files += [os.path.join(folder, n) for n in ("module.json", "module.yaml", "module.yml")]
+        out = []
+        for f in files:
+            try:
+                out.append((f, os.path.getmtime(f)))
+            except OSError:
+                pass
+        return tuple(out)
 
     def load(self) -> None:
         with self.lock:
-            try:
-                m = os.path.getmtime(self.path)
-            except OSError:
-                self.error = "" if not self.servers else f"{self.path} is gone"
-                for s in self.servers.values():
-                    s.stop()
-                self.servers, self.mtime = {}, None
+            sig = self._signature()
+            if sig == self.mtime:
                 return
-            if m == self.mtime:
-                return
-            self.mtime = m
-            try:
-                raw = json.load(open(self.path, encoding="utf-8"))
-                specs = raw.get("mcpServers") or raw.get("servers") or {}
-                self.error = ""
-            except (OSError, ValueError) as e:
-                self.error = f"Cannot read {self.path}: {e}"
-                return
+            self.mtime = sig
+            specs = {}
+            self.error = ""
+            if os.path.isfile(self.path):
+                try:
+                    raw = json.load(open(self.path, encoding="utf-8"))
+                    specs = raw.get("mcpServers") or raw.get("servers") or {}
+                except (OSError, ValueError) as e:
+                    self.error = f"Cannot read {self.path}: {e}"
+                    return
+            specs = {**module_servers(self.modules_dirs), **specs}
             for name in list(self.servers):
                 if name not in specs or specs[name] != self.servers[name].spec:
                     self.servers.pop(name).stop()
@@ -783,11 +913,20 @@ def main() -> None:
                     help="Where diagrams from Ask are saved before draw.io Desktop opens them")
     ap.add_argument("--drawio-app", default=os.environ.get("ASK_AGENT_DRAWIO_APP", "draw.io"),
                     help="The draw.io Desktop app name for `open -a`")
+    ap.add_argument("--modules-dir", action="append", default=None,
+                    help="Folders of Ask modules whose stdio tools run here (default: modules/ next to "
+                         "this script, filled by the installers). Repeat for more.")
+    ap.add_argument("--copy-modules", metavar="DEST",
+                    help="Copy the modules of --modules-dir that have stdio host tools into DEST and exit (used by the installers)")
     ap.add_argument("--mcp-list", action="store_true",
                     help="Start the MCP servers of --mcp-config, print their tools and errors, and exit (for testing)")
     a = ap.parse_args()
+    if a.copy_modules:
+        ids = copy_tool_modules(a.modules_dir or [], a.copy_modules)
+        print("Tools modules copied to " + a.copy_modules + ": " + (", ".join(ids) or "none"))
+        return
     if a.mcp_list:
-        hub = McpHub(a.mcp_config)
+        hub = McpHub(a.mcp_config, a.modules_dir)
         d = hub.list()
         print(f"MCP config: {d['config']}" + (f"  ERROR: {d['error']}" if d["error"] else ""))
         if not d["servers"]:
@@ -816,7 +955,7 @@ def main() -> None:
     if len(token) < 16:
         sys.exit(f"No token (at least 16 characters): set ASK_AGENT_TOKEN or write one to {a.token_file}")
     threading.Thread(target=c.loop, daemon=True).start()
-    srv = ThreadingHTTPServer((a.bind, a.port), make_handler(c, token, McpHub(a.mcp_config), a.diagrams_dir, a.drawio_app))
+    srv = ThreadingHTTPServer((a.bind, a.port), make_handler(c, token, McpHub(a.mcp_config, a.modules_dir), a.diagrams_dir, a.drawio_app))
     print(f"ask-host-agent {VERSION} on {a.bind}:{a.port}", flush=True)
     srv.serve_forever()
 

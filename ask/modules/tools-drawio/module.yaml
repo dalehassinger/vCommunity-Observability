@@ -1,0 +1,19 @@
+# draw.io diagrams: the draw.io MCP server (jgraph/drawio-mcp, the drawio-mcp service in
+# docker-compose.yml) as MCP tools for Ask. Transport http: Ask calls it itself, so it runs
+# on any computer, dark sites included (with the drawio editor service for offline links).
+# A server with the same name on the MCP tools page (mcp_http_servers) wins.
+id: tools-drawio
+name: draw.io diagrams
+version: 1.0.0
+platform: ">=2.0 <3"
+app: ask
+author: Dale Hassinger
+license: MIT
+description: Lets the model draw diagrams with the draw.io MCP server container, using your shape libraries in drawio-libs.
+permissions:
+  network: [drawio-mcp container]
+provides:
+  tools:
+    - name: drawio
+      transport: http
+      url: ${ASK_DRAWIO_MCP_URL:-http://drawio-mcp:3001/mcp}

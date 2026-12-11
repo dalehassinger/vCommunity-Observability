@@ -1,0 +1,20 @@
+# The Ask host agent on the Mac (ask/agent): the computer's CPU, memory and GPU on the
+# Performance page (macmon), Apple Notes, draw.io Desktop, and the MCP bridge that runs
+# stdio MCP servers (your PowerShell tools, Apple Reminders) on the Mac.
+#
+# Made for macOS (os: [macos]): on a Linux or Windows host, or a dark site without the
+# agent, this module is hidden and Ask leaves every host agent feature out (the
+# agent_url setting is ignored). Modules that need the agent say `requires: mac-host-agent`.
+id: mac-host-agent
+name: Mac host agent
+version: 1.0.0
+platform: ">=2.0 <3"
+app: ask
+os: [macos]
+author: Dale Hassinger
+license: MIT
+description: Uses the Ask host agent on the Mac (Settings > Host agent) for the Performance page, Apple Notes, draw.io Desktop and MCP servers that run on the Mac.
+permissions:
+  network: [the host agent on the Mac, port 9101]
+  secrets: [ASK_AGENT_TOKEN]
+provides: {}

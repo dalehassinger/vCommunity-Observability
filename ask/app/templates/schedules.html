@@ -62,10 +62,13 @@
         <div class="field-err" data-err="at_time"></div><div class="field-err" data-err="timezone"></div><div class="field-err" data-err="monthday"></div><div class="field-err" data-err="every_hours"></div></div></div>
     <div class="field"><label>Send to</label>
       <div><div class="sched-sendto">
-          <label class="switch"><input type="checkbox" role="switch" name="send_email" {{ 'checked' if c.send_email is not defined or c.send_email else '' }}><span></span>Email</label>
-          <label class="switch"><input type="checkbox" role="switch" name="send_webhook" {{ 'checked' if c.send_webhook else '' }}><span></span>Webhook</label>
-          <label class="switch" title="A new note in Apple Notes on your Mac (Settings > Notes folder), made by the host agent"><input type="checkbox" role="switch" name="send_notes" {{ 'checked' if c.send_notes else '' }}><span></span>Apple Notes</label>
-          <label class="switch" title="A new Markdown note in your Obsidian vault (Settings > Obsidian notes folder)"><input type="checkbox" role="switch" name="send_obsidian" {{ 'checked' if c.send_obsidian else '' }}><span></span>Obsidian</label>
+          {% set off = ' (its module is off)' %}
+          <label class="switch" {% if 'email' not in channels %}title="Email{{ off }}"{% endif %}><input type="checkbox" role="switch" name="send_email" {{ 'checked' if ('email' in channels and (c.send_email is not defined or c.send_email)) else '' }} {{ 'disabled' if 'email' not in channels }}><span></span>Email</label>
+          <label class="switch" {% if 'webhook' not in channels %}title="Webhook{{ off }}"{% endif %}><input type="checkbox" role="switch" name="send_webhook" {{ 'checked' if c.send_webhook and 'webhook' in channels else '' }} {{ 'disabled' if 'webhook' not in channels }}><span></span>Webhook</label>
+          {% if 'notes' in channels %}<label class="switch" title="A new note in Apple Notes on your Mac (Settings > Notes folder), made by the host agent"><input type="checkbox" role="switch" name="send_notes" {{ 'checked' if c.send_notes else '' }}><span></span>Apple Notes</label>{% endif %}
+          {% if 'obsidian' in channels %}<label class="switch" title="A new Markdown note in your Obsidian vault (Settings > Obsidian notes folder)"><input type="checkbox" role="switch" name="send_obsidian" {{ 'checked' if c.send_obsidian else '' }}><span></span>Obsidian</label>{% endif %}
+          {% set picked = (c.send_extra or '').split(',') %}
+          {% for d in extra_channels %}<label class="switch" title="{{ d.hint or ('From the ' ~ d.module ~ ' module') }}"><input type="checkbox" role="switch" data-extra value="{{ d.name }}" {{ 'checked' if d.name in picked else '' }}><span></span>{{ d.title }}</label>{% endfor %}
           <select name="webhook_name" id="f-webhook" data-hook aria-label="Which webhook">
             <option value="">Default webhook</option>
             {% for w in webhooks or [] %}<option value="{{ w }}" {{ 'selected' if c.webhook_name == w else '' }}>{{ w }}</option>{% endfor %}
@@ -132,6 +135,7 @@
           {% if s.send_email is not defined or s.send_email %}<span class="sendto" title="Email to {{ s.recipients }}"><svg class="sendto-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 7l9 6 9-6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span class="sendto-text">{{ s.recipients | truncate(40) }}</span></span>{% endif %}
           {% if s.send_webhook %}<span class="sendto" title="Webhook: {{ s.webhook_name or 'default' }}"><svg class="sendto-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><span class="sendto-text">{{ s.webhook_name or 'Webhook' }}</span></span>{% endif %}
           {% if s.send_notes %}<span class="sendto" title="Apple Notes on the Mac"><svg class="sendto-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 11h7M9 15h7" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span class="sendto-text">Apple Notes</span></span>{% endif %}
+          {% for n in (s.send_extra or '').split(',') if n %}<span class="sendto" title="Delivery channel from a module"><span class="sendto-text">{{ n }}</span></span>{% endfor %}
           {% if s.send_obsidian %}<span class="sendto" title="Obsidian notes folder"><svg class="sendto-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 19 7v9l-7 5.5L5 16V7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 2.5 10 12l2 9.5M10 12l9 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span class="sendto-text">Obsidian</span></span>{% endif %}</td>
         <td><label class="switch"><input type="checkbox" role="switch" data-enable="{{ s.id }}" aria-label="Run {{ s.name }} on its schedule" {{ 'checked' if s.enabled else '' }}><span></span></label></td>
         <td class="sched-acts">

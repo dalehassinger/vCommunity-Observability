@@ -443,6 +443,84 @@ if "logs" in runnable:
         core.services.stop()
     print("  logs: ok")
 
+
+# Installed modules (platform 2.0): install a zip through the API, "restart" (a new app on the
+# same folders), run its collector in the app and then in the module runner, update, roll back,
+# remove. No network.
+import shutil as _shutil  # noqa: E402
+import threading as _threading  # noqa: E402
+
+from core.modkit import install as _mk_install, runner_server as _runner  # noqa: E402
+
+_tmp = Path(tempfile.mkdtemp())
+_inst = _tmp / "installed" / "observability"
+
+
+def _demo_zip(version: str) -> Path:
+    src = _tmp / "src" / version
+    _shutil.copytree(root / "modules" / "datastore-capacity", src)
+    mf = src / "module.yaml"
+    mf.write_text(mf.read_text().replace("id: datastore-capacity", "id: ds-community")
+                  .replace("version: 1.0.0", f"version: {version}"))
+    return _mk_install.pack(src, _tmp / "zips")
+
+
+def _app2(**kw):
+    c = Config(data_dir=_tmp / "data", modules_dirs=[root / "modules"], mock=True,
+               connections={"vcenter": {"host": "mock"}}, api_tokens=["test-token"],
+               installed_dir=_inst, inbox_dir=_tmp / "inbox", trusted_keys_dir=_tmp / "keys", **kw)
+    return create_app(c, start_scheduler=False)
+
+
+_a = _app2()
+_c = TestClient(_a)
+r = _c.post("/api/core/modules/install?filename=ds.zip", content=_demo_zip("1.0.0").read_bytes(), headers=auth)
+assert r.status_code == 200 and r.json()["restart_needed"] and r.json()["trust"] == "unsigned", r.text
+assert _c.post("/api/core/modules/install", content=b"junk", headers=auth).status_code == 400
+assert _c.post("/modules/install", content=b"x", headers={"Origin": "https://evil.example"}).status_code in (401, 403)
+_a = _app2()                     # "restart"
+_m = _a.state.core.modules.get("ds-community")
+assert _m and _m.origin == "installed" and _m.trust.status == "unsigned" and not _m.problems, _m
+assert all(x["status"] == "ok" for x in _a.state.core.run_module(_m))
+_c = TestClient(_a)
+_row = next(m for m in _c.get("/api/core/modules", headers=auth).json()["items"] if m["name"] == "ds-community")
+assert _row["origin"] == "installed" and _row["runs_code"], _row
+assert _c.get("/modules", headers=auth).status_code == 200
+print("  installed module: install + load + run in app: ok")
+
+# The same collector in the module runner (no app env; credentials only when listed).
+os.environ["VCO_RUNNER_TOKEN"] = "r" * 32
+_runner.ROOT, _runner.TOKEN = _tmp / "installed", "r" * 32
+_srv = _runner.ThreadingHTTPServer(("127.0.0.1", 0), _runner.Handler)
+_threading.Thread(target=_srv.serve_forever, daemon=True).start()
+try:
+    _a = _app2(runner_url=f"http://127.0.0.1:{_srv.server_address[1]}")
+    _m = _a.state.core.modules["ds-community"]
+    from core import runner as _core_runner  # noqa: E402
+    assert _core_runner.in_runner(_a.state.core.cfg, _m)
+    assert all(x["status"] == "ok" for x in _a.state.core.run_module(_m)), "collector in the runner failed"
+    print("  installed module: collector in the module runner: ok")
+finally:
+    _srv.shutdown()
+    os.environ.pop("VCO_RUNNER_TOKEN", None)
+
+_c = TestClient(_a)
+assert _c.post("/api/core/modules/install", content=_demo_zip("1.1.0").read_bytes(), headers=auth).status_code == 200
+assert _mk_install.active_version(_inst, "ds-community") == "1.1.0"
+r = _c.post("/api/core/modules/ds-community/rollback", headers=auth)
+assert r.status_code == 200 and r.json()["version"] == "1.0.0", r.text
+assert _c.post("/api/core/modules/ds-community/rollback", headers=auth).status_code == 400
+assert _c.post("/api/core/modules/ds-community/remove", headers=auth).status_code == 200
+assert not (_inst / "ds-community").exists()
+print("  installed module: update, roll back, remove: ok")
+
+# Inbox: a zip dropped there installs at the next start.
+(_tmp / "inbox").mkdir(exist_ok=True)
+_shutil.copy(_demo_zip("1.2.0"), _tmp / "inbox" / "ds.zip")
+_a = _app2()
+assert "ds-community" in _a.state.core.modules and (_tmp / "inbox" / "done" / "ds.zip").is_file()
+print("  installed module: inbox: ok")
+
 # Unit tests in tests/ (webhook splitting and payloads; no network).
 import unittest  # noqa: E402
 

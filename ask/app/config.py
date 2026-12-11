@@ -71,6 +71,8 @@ SETTINGS: dict[str, dict[str, Any]] = {
     "chat_examples":       {"default": "", "type": "text"},
     "chat_examples_count": {"default": 6, "env": "ASK_CHAT_EXAMPLES", "type": "int"},
     # How many chats the sidebar's Recent chats list shows (1-200).
+    # Report template for new HTML reports: "<module id>:<name>" from a reports module ("" = standard).
+    "report_template": {"default": "", "env": "ASK_REPORT_TEMPLATE", "type": "str"},
     "recent_chats":     {"default": 10, "env": "ASK_RECENT_CHATS", "type": "int"},
     "keep_alive":       {"default": "10m", "type": "str"},
     # Prompt timer: a live clock while an answer is written, then the total time and the model
@@ -172,6 +174,13 @@ class Config:
     api_tokens: list[str]
     defaults: dict[str, Any]                       # yaml/env layer of SETTINGS
     sources: list[dict[str, Any]] = field(default_factory=list)  # seed source definitions
+    # Modules (docs/modules): built into the image, installed from zips, and their trust.
+    modules_dirs: list[Path] = field(default_factory=list)
+    installed_dir: Path | None = None
+    inbox_dir: Path | None = None
+    trusted_keys_dir: Path | None = None
+    unsigned_policy: str = "allow"
+    catalog: str = ""
 
 
 def load_config(path: str | os.PathLike | None = None) -> Config:
@@ -209,5 +218,15 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
             value = os.environ[env]
         defaults[key] = coerce(spec["type"], value)
 
+    def here(p: str | Path) -> Path:
+        p = Path(p)
+        return p if p.is_absolute() else HERE.parent / p
+
+    modules_dirs = [here(p) for p in (raw.get("modules_dirs") or ["modules"])]
     return Config(path=path, data_dir=data_dir, sources_dirs=sources_dirs, api_tokens=tokens,
-                  defaults=defaults, sources=list(raw.get("sources") or []))
+                  defaults=defaults, sources=list(raw.get("sources") or []), modules_dirs=modules_dirs,
+                  installed_dir=here(os.environ.get("ASK_MODULES_INSTALLED") or raw.get("modules_installed") or "modules-installed/ask"),
+                  inbox_dir=here(os.environ.get("ASK_MODULES_INBOX") or raw.get("modules_inbox") or "modules-installed/inbox/ask"),
+                  trusted_keys_dir=here(os.environ.get("ASK_TRUSTED_KEYS") or raw.get("trusted_keys") or "config/trusted-keys"),
+                  unsigned_policy=str(os.environ.get("ASK_UNSIGNED_MODULES") or raw.get("unsigned_modules") or "allow").strip(),
+                  catalog=str(os.environ.get("ASK_MODULE_CATALOG") or raw.get("module_catalog") or "").strip())

@@ -1,0 +1,16 @@
+# Scheduled prompt answers by email. Mail goes through the Logs module of vCommunity
+# Observability (Log alerts > Notifications mail server), so that module must be on there.
+id: delivery-email
+name: Email delivery
+version: 1.0.0
+platform: ">=2.0 <3"
+app: ask
+author: Dale Hassinger
+license: MIT
+description: Sends scheduled prompt answers by email through the Observability Logs module's mail server.
+permissions:
+  network: [vco container (POST /api/logs/notify/email)]
+provides:
+  delivery:
+    - name: email
+      title: Email

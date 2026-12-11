@@ -22,6 +22,7 @@ The core stays small. Every feature is an **add-on module** that can be written 
 - [Data storage (SQLite)](#data-storage-sqlite)
 - [Getting started](#getting-started)
 - [Using the web UI](#using-the-web-ui)
+- [Modules (platform)](#modules)
 - [Modules included](#modules-included)
 - [Logs (syslog server)](#logs-syslog-server)
 - [vCommunity Ask (local AI chat)](#vcommunity-ask-local-ai-chat)
@@ -350,6 +351,26 @@ The dashboard shows a KPI card and CPU and memory, network and disk charts for e
 **About** (last item in the sidebar, `/about`) shows what the project is, its version, how many modules are available, the number of dashboards, whether PowerShell is in the image, live or sample data, and the Python version, with links to GitHub, vcrocs.info and the API docs. Below that is this README, rendered in the app: an **On this page** list (h2 and h3 headings, the current section highlighted), a **Filter sections** box that hides sections that don't mention the text, working `#` links, screenshots served from the image (`/about/screenshots/<file>`) and links to repository files that open on GitHub. GitHub callouts such as the development warning show as alert boxes.
 
 The README and `docs/screenshots/` are copied into both images at build time, so the page always matches the code you built, works offline, and needs no change when the README changes (rebuild to pick up a new README). Rendering is done in the browser by the vendored marked and DOMPurify (`core/static/vendor/`), with `core/static/about.js` and `about.css` shared by both containers. Ask has the same page, with its own version, models and index counts at the top.
+
+## Modules
+
+Both apps are platforms: every feature is a **module**, and the community can add more. A module is a folder (or zip) with a `module.yaml` or `module.json` manifest that says what it **provides**. The full guide for module authors and site admins is [docs/modules/README.md](docs/modules/README.md), with a JSON Schema in [docs/modules/module.schema.json](docs/modules/module.schema.json).
+
+| App | Module parts | Built-in modules |
+| --- | --- | --- |
+| Observability | collectors, services, tables, API, dashboards, exports, web pages | the 9 in [Modules included](#modules-included) |
+| Ask | knowledge sources, MCP tools, prompt packs, report templates, delivery channels | 6 sources (`source-*`), `tools-drawio`, `tools-apple-reminders`, `tools-vcommunity-powershell`, `mac-host-agent`, 5 delivery channels (`delivery-*`), `reports-print-light`, `prompts-vcf-diagrams` |
+
+- **Platform API 2.0.** Each manifest has `id`, `version`, `platform: ">=2.0 <3"`, `app` (`observability`, `ask` or `both`), `license` and `permissions` (connections, network, ports, files it uses, shown on the Modules page). Old manifests (`core_api: 1`, parts at the top level) and old Ask `source.yaml` plug-ins still load, with a warning.
+- **Mac-only modules** (`os: [macos]`: the host agent, Apple Reminders, Apple Notes, the PowerShell MCP tools) are listed but off on other computers. The apps learn the host OS from `VCO_HOST_HOME` / `ASK_HOST_HOME` (compose passes `$HOME`) or `VCO_HOST_OS`.
+- **Modules pages.** Observability **Modules & API** and Ask **Modules** (sidebar) show each module's origin (built-in, extra, installed), trust (verified, unsigned...), **runs code**, author, license, OS and permissions. Install a zip (**Add or update a module**), browse the catalog, pick another installed version, **Roll back**, **Remove**, then **Restart to load**. On Ask the switch turns a module on or off at once; a module whose required module is off is off too (the draw.io prompt pack follows `tools-drawio`).
+- **Installed modules** live in `./modules-installed/<app>/<id>/<version>` (a volume, kept over image updates), up to 3 versions each. Zips copied to `./modules-installed/inbox/<app>/` install at the next start (`done/` or `failed/` with the reason).
+- **Trust.** `python -m core.modkit pack <folder> --key <ssh key>` writes a sha256 hash list and an `ssh-keygen` signature (offline). Public keys of signers you trust go in `config/trusted-keys/*.pub`. A changed file always blocks a module. `UNSIGNED_MODULES` in `.env` sets the policy for unsigned modules: `allow` (default), `data-only` (only modules that run no code) or `deny`.
+- **Catalog.** `MODULE_CATALOG` in `.env` points both Modules pages at a `catalog.json` (https URL, or a copied file at a dark site). `catalog/` is the template for the catalog repository, with a GitHub Actions check (`modkit catalog-check`).
+- **Module runner** (optional, `docker compose --profile runner up -d`, `RUNNER_URL`, `RUNNER_TOKEN`): the code of installed modules (collectors, delivery scripts) runs in the `vco-runner` container with a read-only file system, no capabilities and no credentials, unless the module id is in `RUNNER_CREDENTIALS`.
+- **Ask prompt packs** add their prompts to Saved prompts once (tag `module`); **report templates** are picked under Settings → **Report template**; **delivery modules** add channels to scheduled prompts' **Send to** (script contract in the guide; `delivery-markdown-file` is the example).
+- **License.** The project and its built-in modules are MIT licensed (`LICENSE`, `license: MIT` in each manifest). Community modules state their own `license`, shown on the Modules pages.
+- **Mac host agent.** Its installers copy the tools modules that run on the Mac into `~/Library/Application Support/ask-host-agent/modules/` (macOS doesn't let the agent read `~/Documents`). Run the installer again after installing a tools module.
 
 ## Modules included
 
@@ -1122,7 +1143,7 @@ The `x-posts` source indexes the recent posts of a list of X (Twitter) accounts,
 
 How it reads X: the X API v2 recent search (`GET /2/tweets/search/recent`), which covers the last 7 days. All accounts go into as few queries as fit (`(from:a OR from:b) -is:retweet -is:reply`, 512 characters each, about 25 accounts), and later syncs ask only for posts newer than the newest one kept (`since_id`), so a sync is usually one request. Posts older than **Keep posts for** and posts of accounts taken off the list are dropped. **Cost:** X charges or caps the posts an app reads per month by plan, so keep **Max posts read per sync** low and don't sync more often than you need. A rate limit (429) keeps the posts already indexed and says when to try again; a refused token (401) or a plan without recent search (403) fails the sync with that reason. The chat's Sources list has an **X posts** group, and "latest posts" or "how many tweets" questions get the [whole-source catalog](#whole-source-questions). For X posts that catalog lists every post with its date and time (UTC), account, **complete text** and link, plus the current time, and the model is told to copy post text word for word, so "posts from the last 24 hours" can be answered and emailed in full.
 
-Code: `ask/sources/x-posts/` (`fetch_x.py`, `source.yaml`). Tests: `ask/tests/test_x_posts.py` against `ask/scripts/fake_x.py`, a stand-in for the X API (`python ask/scripts/fake_x.py 11557`, token `good-token`, then set the source's **API address** to `http://127.0.0.1:11557`).
+Code: `ask/modules/source-x-posts/` (`fetch_x.py`, `module.yaml`). Tests: `ask/tests/test_x_posts.py` against `ask/scripts/fake_x.py`, a stand-in for the X API (`python ask/scripts/fake_x.py 11557`, token `good-token`, then set the source's **API address** to `http://127.0.0.1:11557`).
 
 ### API specs (OpenAPI)
 
@@ -1629,7 +1650,9 @@ Settings → **Monthly web budget (US$)** (`ASK_WEB_BUDGET`, default 0 = no budg
 | Key | Meaning |
 | --- | --- |
 | `data_dir` | Where `ask.db` and cloned repositories live (`/app/data`, the `./ask-data` volume) |
-| `sources_dirs` | Folders scanned for source plug-ins; later wins, so a plug-in in `/sources` (`./ask-sources`) overrides the built-in one |
+| `modules_dirs` | Built-in Ask modules (default `modules`, the image's `/app/modules`) |
+| `sources_dirs` | Extra folders scanned after the built-in modules (module folders or old `source.yaml` plug-ins); later wins, so a module in `/sources` (`./ask-sources`) overrides the built-in one |
+| `modules_installed`, `modules_inbox`, `trusted_keys`, `unsigned_modules`, `module_catalog` | Same as in `config.yaml`, for Ask (see [Modules](#modules)) |
 | `settings.*` | Defaults for every Settings page value (table above) |
 | `api.tokens` | `token_env` names the variable holding the token (`ASK_API_TOKEN`) |
 | `sources` | Sources seeded on first start: `name`, `plugin`, `title`, `interval_hours` (default 24, `0` = never re-sync), `options`, `examples` |
@@ -1682,15 +1705,15 @@ Settings → **Monthly web budget (US$)** (`ASK_WEB_BUDGET`, default 0 = no budg
 
 ### Source plug-ins
 
-A source plug-in is a folder with `source.yaml` and a script in **Python or PowerShell**, the same idea as collector modules. The core runs the script with:
+A knowledge source type is an Ask **module** (`ask/modules/source-<name>/module.yaml`, `provides: sources:`) with a script in **Python or PowerShell**, the same idea as collector modules (see [Modules](#modules)). The fields below (`name`, `title`, `entry`, `runtime`, `timeout_seconds`, `options`) are the source's entry under `provides: sources:`; an old folder with `source.yaml` in `/sources` still loads. The core runs the script with:
 
 | Variable | Content |
 | --- | --- |
-| `ASK_SOURCE_OPTIONS` | The source's options as JSON (fields declared under `options:` in `source.yaml`, which also build the Add source form) |
+| `ASK_SOURCE_OPTIONS` | The source's options as JSON (fields declared under `options:` in the module's source entry, which also build the Add source form) |
 | `ASK_SOURCE_WORKDIR` | A private folder under `data/sources/<name>` (for clones or caches) |
 | `ASK_SOURCE_STATE` | JSON the script returned last time (for example the commit), `{}` on a full re-index |
 | `ASK_SOURCE_FULL` | `1` on **Re-index all** |
-| `ASK_SOURCE_TIME_LIMIT` | Seconds the script may run (`timeout_seconds` in `source.yaml`). A script still running at the limit is stopped and the sync fails with nothing changed, so a slow plug-in should stop early and print what it has (`web-site` does) |
+| `ASK_SOURCE_TIME_LIMIT` | Seconds the script may run (`timeout_seconds` of the source entry). A script still running at the limit is stopped and the sync fails with nothing changed, so a slow plug-in should stop early and print what it has (`web-site` does) |
 | `ASK_SOURCE_UPLOAD_DIR` | The folder the Knowledge sources page saves this source's uploads into (`data/uploads/<name>`); used by `spreadsheet` |
 
 The script prints **one JSON object** to stdout (logs go to stderr; a non-zero exit marks the sync failed):
@@ -1871,6 +1894,11 @@ Update the host agent once for **Open in draw.io Desktop**: run `ask/agent/Insta
 | --- | --- |
 | `data_dir` | Where SQLite files go (default `data`; `/app/data` in Docker). `VCO_DATA_DIR` overrides it |
 | `modules_dirs` | Folders scanned for modules. Later folders win, so a module in `/modules` overrides the built-in copy |
+| `modules_installed`, `modules_inbox` | Where modules installed from zips live (default `modules-installed/observability`) and the inbox whose zips install at start (default `modules-installed/inbox/observability`). Env `VCO_MODULES_INSTALLED`, `VCO_MODULES_INBOX`. See [Modules](#modules) |
+| `trusted_keys` | Folder of public keys (`*.pub`) whose module signatures this site trusts (default `config/trusted-keys`, env `VCO_TRUSTED_KEYS`) |
+| `unsigned_modules` | `allow` (default), `data-only` or `deny`: what to do with modules no trusted key signed. Env `VCO_UNSIGNED_MODULES` (compose: `UNSIGNED_MODULES`) |
+| `module_catalog` | `catalog.json` path or https URL for the Modules page's catalog (env `VCO_MODULE_CATALOG`, compose: `MODULE_CATALOG`) |
+| `module_runner` | URL of the module runner (`http://vco-runner:8090`); empty = installed modules run in this container. Env `VCO_RUNNER_URL` (compose: `RUNNER_URL`) |
 | `mock` | `true` = built-in sample data, no vCenter needed. `VCO_MOCK=1` overrides it |
 | `home` | The page `/` (Home) opens. Default `/dash/dbh-insights/insights` (DBH Insights). Any `/dash/<module>/<slug>`; a missing or switched-off dashboard falls back to `/overview` (All dashboards). `VCO_HOME` overrides it |
 | `connections.<name>` | `host`, `user`, `password_env` (name of the env var holding the password), `verify_ssl`, plus anything else a module needs (for example `auth_source` for VCF Operations). Included: `vcenter`, `vcfops`. For several vCenters, set `connections.vcenter.instances` to a list of `{id, label, host, user, password_env, verify_ssl}` (or add them on Settings) |
@@ -1889,6 +1917,10 @@ Precedence for module on/off: `enabled_by_default` in `module.yaml` → `modules
 | `VCO_API_TOKEN_MPBUILDER` | API token for MP Builder and scripts. Use a long random string |
 | `VCO_MOCK` | `1` = sample data |
 | `VCO_HOME` | Page `/` opens, for example `/dash/vcenter-inventory/inventory` (overrides `home` in `config.yaml`; default DBH Insights) |
+| `UNSIGNED_MODULES` | Module policy for both apps: `allow` (default), `data-only` or `deny` |
+| `MODULE_CATALOG` | `catalog.json` (path inside the containers or https URL) both Modules pages list |
+| `RUNNER_URL`, `RUNNER_TOKEN` | Module runner address (`http://vco-runner:8090`) and a long random token; used with `docker compose --profile runner up -d` |
+| `RUNNER_CREDENTIALS` | Module ids (comma list, or `*`) whose connection credentials are passed to the runner (default none) |
 | `PWSH_VERSION` | PowerShell build in the `core-pwsh` image (default 7.6.9 LTS) |
 | `DOTNET_HWINTRINSIC` | `0` turns off .NET CPU fast paths for VMs that hide CPU features (see [Troubleshooting](#troubleshooting)). Default 1 |
 
@@ -1906,6 +1938,10 @@ Precedence for module on/off: `enabled_by_default` in `module.yaml` → `modules
 | `ASK_SCHEDULE_TZ` | Time zone a new scheduled prompt starts with (default `America/New_York`) |
 | `ASK_VCO_TOKEN` | Token Ask sends to vco's email endpoint; default is `VCO_API_TOKEN_MPBUILDER` from the same `.env` |
 | `ASK_SYSLOG_HOSTNAME` | The source name Ask's activity messages carry (default `vco-ask`) |
+| `VCO_HOST_OS`, `VCO_HOST_HOME`, `ASK_HOST_HOME` | The host computer's OS for `os:` modules (`macos`, `linux`, `windows`); compose passes `$HOME` as the `*_HOST_HOME` variables, which is usually enough |
+| `ASK_MODULES_INSTALLED`, `ASK_MODULES_INBOX`, `ASK_TRUSTED_KEYS`, `ASK_UNSIGNED_MODULES`, `ASK_MODULE_CATALOG`, `ASK_RUNNER_URL` | Ask's copies of the module settings above (defaults `modules-installed/ask`, `modules-installed/inbox/ask`, `config/trusted-keys`, `allow`) |
+| `ASK_REPORT_TEMPLATE` | Report template module for new HTML reports (`<module id>:<name>`, for example `reports-print-light:print-light`; empty = the built-in look; the Settings page wins) |
+| `VCO_RUNNER_TOKEN`, `VCO_RUNNER_CREDENTIALS` | Set by compose from `RUNNER_TOKEN` and `RUNNER_CREDENTIALS` |
 | `SYSLOG_PORT` (`.env`, used by `docker-compose.yml`) | Host port mapped to the syslog listener (default 514). Use 1514 if your container runtime can't open ports below 1024 |
 
 ## Docker image and runtime
@@ -2064,7 +2100,7 @@ curl -X PUT -H "X-API-Key: $TOKEN" -H "Content-Type: application/json" \
 
 ## Writing a module
 
-A module is a folder with a `module.yaml` and one or more collector scripts:
+A module is a folder with a `module.yaml` (or `module.json`) and one or more collector scripts. The full manifest reference, the Ask part types and the trust rules are in [docs/modules/README.md](docs/modules/README.md).
 
 ```
 modules/my-module/
@@ -2076,40 +2112,49 @@ modules/my-module/
 **`module.yaml`** declares everything. No web code is needed:
 
 ```yaml
-name: my-module
+id: my-module
+name: My Module
 version: 0.1.0
-core_api: 1                       # module contract version
+platform: ">=2.0 <3"              # platform API range (see docs/modules/README.md)
+app: observability
+author: Your Name
+license: MIT
 description: What this module does
+permissions:
+  connections: [vcenter]
 
-collectors:
-  - name: things
-    script: collect.py            # .py runs with Python, .ps1 with pwsh
-    interval_minutes: 15
-    timeout_seconds: 300
-    connections: [vcenter]        # which connection details to pass in
-    tables: [things]
+provides:
+  collectors:
+    - name: things
+      script: collect.py          # .py runs with Python, .ps1 with pwsh
+      interval_minutes: 15
+      timeout_seconds: 300
+      connections: [vcenter]      # which connection details to pass in
+      tables: [things]
 
-tables:
-  things:
-    mode: snapshot                # snapshot = replace each run, append = keep history (retention_days, default 90)
-    indexes: [[value]]            # optional: columns the dashboards filter or sort on (big tables only)
-    columns: {name: text, value: real}
+  tables:
+    things:
+      mode: snapshot              # snapshot = replace each run, append = keep history (retention_days, default 90)
+      indexes: [[value]]          # optional: columns the dashboards filter or sort on (big tables only)
+      columns: {name: text, value: real}
 
-api:                              # GET /api/my-module/things
-  - path: /things
-    table: things
-  - path: /things/high
-    query: SELECT * FROM things WHERE value > 90
+  api:                            # GET /api/my-module/things
+    - path: /things
+      table: things
+    - path: /things/high
+      query: SELECT * FROM things WHERE value > 90
 
-dashboards:                       # /dash/my-module/overview
-  - slug: overview
-    title: My Module
-    widgets:
-      - {type: kpi, title: Things, query: SELECT COUNT(*) FROM things}
-      - {type: bar, title: Value, max: 100, warn: 75, crit: 90,
-         query: SELECT name AS label, value FROM things}
-      - {type: table, title: All things, query: SELECT * FROM things}
+  dashboards:                     # /dash/my-module/overview
+    - slug: overview
+      title: My Module
+      widgets:
+        - {type: kpi, title: Things, query: SELECT COUNT(*) FROM things}
+        - {type: bar, title: Value, max: 100, warn: 75, crit: 90,
+           query: SELECT name AS label, value FROM things}
+        - {type: table, title: All things, query: SELECT * FROM things}
 ```
+
+The examples below show parts without the `provides:` indent for short; in a manifest they go under `provides:`. Check a module with `python -m core.modkit validate modules/my-module`.
 
 **Row cap on dashboard tables and bar lists.** A `table` widget shows its first 50 rows and a `bar` widget its first 25, with *Showing the first 50 of 1,234 rows · Show all* under it. **Show all** (`?all=<widget number>`) shows up to 5,000 rows of that one widget, and **Show fewer** goes back. Set your own number per widget with `limit:` (for example `{type: table, limit: 200, ...}`). The query is not changed: the rows are read in the query's own `ORDER BY` order, and reading stops at the cap. Tables longer than 30 rows are drawn by the browser only when they scroll near the screen (`content-visibility`). Custom page templates are not capped (they often need every row for their totals).
 
@@ -2172,7 +2217,7 @@ The core (`core/services.py`) starts every service of an available module with t
 
 **Web extensions.** When a module needs more than read-only queries (a search box with live results, forms that save settings), `web: web.py` names a Python file with `register(app, ctx)` that adds routes (`core/extensions.py`). Use `/api/<module>/...` with `ctx.require_token` for the REST API and `/ui/<module>/...` for the module's own pages (reads open like the dashboards, changes call `ctx.check_admin(request)`, which wants the API token when tokens are set). `ctx.add_perf(fn)` adds numbers to the Performance dashboard. The pages themselves stay ordinary dashboards with a `template:`. Extensions are Python because the web app is FastAPI; collectors and services can still be PowerShell. A broken extension marks the module unavailable instead of stopping the app. See `modules/logs` for a full example.
 
-**Installing a module:** copy the folder into the `/modules` volume (`./extra-modules` with Compose) and restart. A module in `/modules` with the same name overrides the built-in copy, which is also how a patched module is shipped to a dark site. Built-in modules are baked into the image, so changes to `modules/` need `docker compose up -d --build`.
+**Installing a module:** pack it (`python -m core.modkit pack modules/my-module -o dist/modules`, add `--key` to sign) and install the zip on the Modules page (**Add or update a module**), with `POST /api/core/modules/install`, or by copying it to `./modules-installed/inbox/observability/`; then **Restart to load**. Installed versions can be rolled back or removed on the Modules page. The older way still works: copy the folder into the `/modules` volume (`./extra-modules` with Compose) and restart; a module there with the same id overrides the built-in copy. Built-in modules are baked into the image, so changes to `modules/` need `docker compose up -d --build`. See [Modules](#modules).
 
 ## Security
 
@@ -2180,6 +2225,7 @@ The core (`core/services.py`) starts every service of an available module with t
 - The web UI has no login yet. When API tokens are configured, changes on the Settings page and the Modules page buttons (On/Off, ↑ ↓, **Run collectors now**) need a token, and those forms refuse requests posted from another web site (Origin and `Sec-Fetch-Site` checks). Dashboards are open. The **Download** buttons (`/export/...`) work from the app's own pages; a script or another site needs the token, like `/api/<module>/export/...`. Keep the port on a management network until UI login lands.
 - Secrets live in `.env`, never in `config.yaml`. A password saved on the Settings page is stored **unencrypted** in `data/_core.db`, so protect the `data` folder as you would `.env`.
 - The container runs as a non-root user. Collectors only receive the connections they list in `module.yaml`.
+- **Modules from zips** are checked against their sha256 hash list on install and at every start (a changed or added file blocks the module) and, when signed, against `config/trusted-keys/*.pub`. `UNSIGNED_MODULES=data-only` or `deny` limits unsigned modules. Installing, rolling back and removing need the API token, and the Modules pages refuse requests from other web sites. Installed Ask delivery scripts get none of Ask's keys. With the module runner (compose profile `runner`), installed modules' code runs in a container with no credentials, a read-only file system and no Linux capabilities. See [docs/modules/README.md](docs/modules/README.md).
 - The syslog port (514) accepts messages from anyone who can reach it (syslog has no authentication). Keep it on the management network. The Logs pages are open like the dashboards; changing Logs settings and alert rules needs the API token when tokens are set. The SMTP password for alert email is stored unencrypted in `data/syslog.db`.
 - The Tekton build pods mount the Docker socket of the Rancher Desktop VM (full control of the Docker engine). Keep the `vco-ci` namespace for your own pipelines.
 - `verify_ssl: false` is the default for lab use; turn it on where vCenter has a trusted certificate.
@@ -2191,7 +2237,7 @@ The core (`core/services.py`) starts every service of an available module with t
 - The Docker build uses `--require-hashes`, so only the exact locked packages install.
 - Build stages (OS → PowerShell and PowerCLI → Python deps → app code) keep rebuilds fast: a code change or a patched Python package reuses the cached PowerShell stage. Fill `vendor/pwsh/` with `Save-PwshVendor.ps1` to make a full `--no-cache` build quick too.
 - PowerShell is pinned with `PWSH_VERSION`, PowerCLI optionally with `POWERCLI_VERSION`.
-- A single module is patched by dropping its folder into `/modules` (see above).
+- A single module is patched by installing a new zip version on the Modules page (or the inbox) and rolled back there if needed, or by dropping its folder into `/modules` (see above).
 - SQLite data lives on the `/app/data` volume and survives image upgrades.
 - vCommunity Ask has its own lock file: `cd ask && uv pip compile --universal --generate-hashes --python-version 3.13 --upgrade-package fastapi requirements.in -o requirements.txt`, then `docker compose up -d --build vco-ask`. Vendored JavaScript (marked, DOMPurify, ECharts, Swagger UI) is replaced by dropping the new file into `core/static/vendor/<lib>/` and updating its `VERSION`; rebuild both images. A source plug-in is patched by dropping its folder into `./ask-sources`.
 
@@ -2212,6 +2258,7 @@ The core (`core/services.py`) starts every service of an available module with t
 | The repository folder (or at least `docker-compose.yml`, `config/` and `.env.example`) | Compose file and configuration |
 | Ollama installer and the models (`~/.ollama/models` on macOS, `/usr/share/ollama/.ollama/models` for the Linux service, `%USERPROFILE%\.ollama\models` on Windows) | Ask's embedding and chat models |
 | Your knowledge files (a copy of the repository, or a `git bundle`) | Ask can't clone from GitHub there |
+| `dist/modules/*.zip` (and `catalog.json`) from `New-OfflineBundle.ps1 -Modules <folders> [-SigningKey <key>] -Catalog` | Community or patched modules: copy the zips to `./modules-installed/inbox/<app>/`, or set `MODULE_CATALOG` to the copied `catalog.json` |
 
 - **Building at the dark site** with the [Tekton pipeline](#tekton-pipeline-build-and-test-on-kubernetes): also bring `docker:27.5.1-cli`, `vendor/test-wheels/` and `vendor/pwsh/`, and see [Air-gapped use](#air-gapped-use) for Tekton's own images.
 - **At the dark site:**
@@ -2285,8 +2332,8 @@ The core (`core/services.py`) starts every service of an available module with t
 ## Testing
 
 ```bash
-python scripts/smoke_test.py     # runs every module with sample data, checks every endpoint, page, export and Settings flow, then the unit tests in tests/
-python -m unittest discover -s tests -v   # only the unit tests in tests/ (Logs webhooks: Discord splitting and payloads; no network)
+python scripts/smoke_test.py     # runs every module with sample data, checks every endpoint, page, export and Settings flow, installs a module zip (load, run in the app and in the module runner, update, roll back, remove, inbox), then the unit tests in tests/
+python -m unittest discover -s tests -v   # only the unit tests in tests/ (Logs webhooks; tests/test_modkit.py: versions, manifests, hash lists, ssh-keygen signatures, install, roll back, inbox, catalog, policy, module runner; no network)
 ```
 
 Both images can also be built and tested in one go on Rancher Desktop's Kubernetes with `./tekton/Start-VcoPipeline.ps1`: the smoke test runs inside the dashboards image and `ask/tests` inside the Ask image. See [Tekton pipeline](#tekton-pipeline-build-and-test-on-kubernetes).
@@ -2314,7 +2361,9 @@ core/                   FastAPI app, scheduler, module loader, runner, storage
   config.py             config.yaml + _env secret resolution
   connections.py        connection fields and "Save and test"
   export_schedule.py    scheduled exports: validation, triggers, folder picker, pruning
-  modules.py            module.yaml parsing and validation
+  modules.py            module discovery (built-in, extra, installed), manifest parts, trust status
+  modkit/               shared module kit for both apps: manifest.py, versions.py, trust.py (hash lists, ssh-keygen signatures),
+                        install.py (zips, versions, roll back, inbox), catalog.py, runner_server.py / runner_client.py (module runner), __main__.py (CLI)
   runner.py             runs collectors and exports as subprocesses
   services.py           keeps module services (always-running scripts, e.g. the syslog listener) running
   extensions.py         module web extensions (module.yaml web: web.py → register(app, ctx))
@@ -2327,8 +2376,11 @@ core/                   FastAPI app, scheduler, module loader, runner, storage
 modules/                built-in modules (one folder each)
   logs/                 syslog server: syslog_service.py (listener, retention, alerts), logstore.py (database, search, parser),
                         notify.py (email, webhook), web.py (search, alerts and settings routes, REST API), templates/, static/
-config/                 config.example.yaml
-tests/                  unit tests for the dashboards container (test_notify.py: Logs webhooks)
+LICENSE                 MIT license
+config/                 config.example.yaml, trusted-keys/ (public keys of module signers you trust)
+catalog/                template for the community module catalog repository (catalog.json, zips/, GitHub check)
+modules-installed/      modules installed from zips, per app, plus inbox/ (git-ignored volume)
+tests/                  unit tests for the dashboards container (test_notify.py: Logs webhooks; test_modkit.py: the module kit)
 scripts/                smoke_test.py, New-OfflineBundle.ps1, send_test_syslog.py (test syslog messages), Save-PwshVendor.ps1 (local PowerShell + PowerCLI copy)
 vendor/test-wheels/     test-only wheels (httpx, httpcore) for the Tekton smoke test (git-ignored except its README)
 tekton/                 Tekton pipeline that builds and tests both images on Rancher Desktop's k3s
@@ -2339,6 +2391,7 @@ tekton/                 Tekton pipeline that builds and tests both images on Ran
   namespace.yaml, source-pv.example.yaml, pipelinerun.example.yaml  for kubectl users
 vendor/pwsh/            optional local PowerShell tarball and PowerCLI modules for the core-pwsh build (git-ignored except its README)
 docs/screenshots/       screenshots used in this README
+docs/modules/           module guide (README.md) and module.schema.json
 ask/                    vCommunity Ask (second container)
   app/main.py           routes: chat, sources, settings, document view, REST API
   app/routes_schedules.py  Scheduled prompts routes (/schedules, /ui/schedules, /api/schedules)
@@ -2355,12 +2408,15 @@ ask/                    vCommunity Ask (second container)
   app/config.py         ask.yaml + env + defaults (and the default system prompt)
   app/templates/        chat, sources, documents, settings, reports pages; report.html (the standalone report)
   app/static/           ask.css, ask.js, scope.js (the Sources picker rules, shared by the chat and the Saved and Scheduled prompts forms), admin.js, sidenav.js (select and delete recent chats), charts.js (chart options, shared by chat and reports), report.css/report.js (inlined into reports); marked, DOMPurify and ECharts come from core/static/vendor
-  sources/markdown-repo/  built-in source plug-in (Git repo or folder of markdown)
-  sources/web-site/     built-in source plug-in (blog/site crawler: sitemap, feed, links, date range)
-  sources/spreadsheet/  built-in source plug-in (xlsx/csv from /exports or uploads, sheets into tables.db)
-  sources/pdf/          built-in source plug-in (PDFs from uploads or a folder; pypdf text, Tesseract OCR for scanned pages)
-  sources/openapi/      built-in source plug-in (OpenAPI / Swagger specs: one document per API call plus an overview)
-  sources/x-posts/      built-in source plug-in (recent posts of a list of X accounts, X API v2 recent search)
+  app/modules.py        module registry: built-in, extra and installed Ask modules, on / off, sources, tools, prompts, report templates, delivery
+  app/routes_modules.py Modules page and API (/modules, /ui/modules, /api/modules), prompt-pack seeding
+  modules/              built-in Ask modules (module.yaml or module.json each):
+    source-markdown-repo/ source-web-site/ source-spreadsheet/ source-pdf/ source-openapi/ source-x-posts/
+                        knowledge source types (Git or markdown folder, site crawler, xlsx/csv, PDFs with OCR, OpenAPI specs, X posts)
+    tools-drawio/ tools-apple-reminders/ tools-vcommunity-powershell/   MCP tools (HTTP or stdio on the Mac)
+    mac-host-agent/       the Mac host agent (os: macos; other modules require it)
+    delivery-email/ delivery-webhook/ delivery-apple-notes/ delivery-obsidian/ delivery-markdown-file/   scheduled prompt channels
+    reports-print-light/  report template;  prompts-vcf-diagrams/  prompt pack (draw.io VCF diagrams)
   app/perf.py           Performance page: container, Ollama and host-agent samples (24 h in ask.db)
   app/mcp.py            MCP tools: client of the host agent's MCP bridge, tool policy, Run / Cancel approvals
   app/websearch.py      Web search: Ollama's web_search / web_fetch and Brave's brave_search as model tools
@@ -2378,7 +2434,7 @@ ask/                    vCommunity Ask (second container)
   Dockerfile            vcommunity-ask image (build from the repo root)
   requirements.in/.txt  direct dependencies / hashed lock file
 Dockerfile              base, pwsh (cached PowerShell + PowerCLI), core and core-pwsh stages
-docker-compose.yml      vco (dashboards) and vco-ask (chat) services
+docker-compose.yml      vco (dashboards) and vco-ask (chat) services, drawio-mcp, drawio, vco-runner (profile runner)
 .dockerignore           keeps data, .env, docs and dist/ out of both images
 requirements.in/.txt    direct dependencies / hashed lock file
 .env.example            secrets and build settings template
@@ -2398,6 +2454,7 @@ requirements.in/.txt    direct dependencies / hashed lock file
 
 | Date | Change |
 | --- | --- |
+| 2026-12-10 | **Module platform (platform API 2.0).** Every feature of both apps is now a module with a `module.yaml` or `module.json` (`id`, `version`, `platform`, `app`, `os`, `license`, `permissions`, `requires`, `provides`). New shared kit `core/modkit` (manifests, versions, sha256 hash lists, `ssh-keygen` signatures, zip install with 3 versions, roll back, inbox, catalog, CLI `python -m core.modkit`). All 9 Observability modules converted; Ask's 6 source plug-ins moved from `ask/sources/` to `ask/modules/source-*`, and Ask MCP tools, prompt packs, report templates and delivery channels are modules too (17 built-in, Mac-only ones hidden on other computers). New Ask **Modules** page and a richer Observability **Modules & API** page (install zip, catalog, versions, roll back, remove, Restart to load), `UNSIGNED_MODULES` policy, `config/trusted-keys/`, `./modules-installed` volume, `catalog/` template with a GitHub check, optional `vco-runner` container (compose profile `runner`) for installed modules' code, host agent 0.7.0 reads tools modules (installers copy them), `New-OfflineBundle.ps1 -Modules -SigningKey -Catalog`. Old manifests and `source.yaml` plug-ins still load. Guide: [docs/modules/README.md](docs/modules/README.md). Tests: `tests/test_modkit.py`, `ask/tests/test_modules.py`, smoke test installs a module. MIT `LICENSE` file added; new settings in [Configuration reference](#configuration-reference) and `.env.example`. |
 | 2026-12-05 | Ask: **local folders from the UI**. Compose shares up to four folders of your computer read-only (`ASK_SHARE_1..4` in `.env` → `/host/1..4`) plus `ASK_HOST_HOME`; then any folder inside them is picked with the new **Browse…** button on every folder field of Knowledge sources (folder picker sheet, file counts, hidden folders toggle; `GET /ui/folders`, API token needed), or typed as the computer's path (`~/` works) and turned into the container path at sync time (`ask/app/hostfolders.py`, `indexer`). New **Settings → Local folders** card lists the shared folders and whether they are mounted. Folder errors in the markdown-repo, pdf, openapi and spreadsheet plug-ins point to Browse and `ASK_SHARE_n`. Tests `ask/tests/test_hostfolders.py`; checked with the app and the stand-in Ollama, not yet on Rancher Desktop |
 | 2026-12-05 | Ask: **Save to Obsidian**. A button under every answer and **Obsidian** under a scheduled prompt's **Send to** (new column `send_obsidian`) write a new Markdown note (front matter, question, answer, Ask link) into the vault; **Open in Obsidian** link after saving. New `ask/app/obsidian.py`, `POST /ui/obsidian`; compose mounts `OBSIDIAN_WRITE_ROOT` (default `OBSIDIAN_VAULT`) writable at `/obsidian-rw`; Settings **Obsidian**, **Obsidian notes folder** (default `<vault>/Notes`, changeable) and **Obsidian vault name**. Notes are never overwritten; paths outside the writable folder are refused. Tests `ask/tests/test_obsidian.py` |
 | 2026-12-05 | Ask: **Obsidian vault** (or any folder on your computer) as a source. Compose mounts `OBSIDIAN_VAULT` from `.env` read-only at `/obsidian` in `vco-ask` (default the empty `./ask-obsidian`, git-ignored); `.env.example` shows the iCloud path. *Local folder not found* (markdown-repo) and the pdf / openapi folder errors now say that Ask runs in a container, which paths are mounted, and what to enter instead of a Mac path. New README section [Local folders and your Obsidian vault](#local-folders-and-your-obsidian-vault) and a Troubleshooting row |
@@ -2416,7 +2473,7 @@ requirements.in/.txt    direct dependencies / hashed lock file
 | 2026-11-22 | **Your own draw.io shape libraries** in `./drawio-libs` (compose mount `/app/drawio-libs`, `ASK_DRAWIO_LIBS`): new `ask/app/drawio_libs.py` lists the shape names for the model (style `lib=<name>`) and swaps those cells for the real library cells before `create_diagram` (icons, containers with children, starter layouts, image entries; unknown names reported to the model). Answers and tool cards now use short links: `/diagrams/<name>/web` redirects to the web editor with the diagram, `clibs=` libraries (`GET /drawio-libs/<file>`, CORS) and `cors=`. MCP tools page lists the libraries. Tests `ask/tests/test_drawio_libs.py`. |
 | 2026-11-22 | **draw.io Desktop** as a second way to open diagrams: new `ask/app/drawio.py` unpacks the draw.io MCP server's links (`#R`, `#create=` XML) into `.drawio` files (`ask-data/diagrams/`, `GET /diagrams/<name>`), tool cards show **Open in draw.io (local web editor)**, **Open in draw.io Desktop** and **Download**; a click on a `/diagrams/` link asks the host agent to open it (`POST /ui/diagrams/<name>/open` -> agent **v0.4.0** `POST /drawio/open`, `open -a draw.io`), else downloads it. Setting **Open diagrams in** (`drawio_open` / `ASK_DRAWIO_OPEN`: `editor` default or `desktop`) on the MCP tools page picks the answer's link. Tests `ask/tests/test_drawio.py`; `fake_mcp_http.py` answers XML with an `#R` link. |
 | 2026-11-22 | **draw.io editor** as a fourth container (`drawio`, `jgraph/drawio`, `127.0.0.1:8082`, `DRAWIO_IMAGE`, `DRAWIO_PORT`) so diagrams open offline. Ask points the draw.io MCP server's app.diagrams.net links at it (`rag.local_drawio`, setting `drawio_editor_url` / `ASK_DRAWIO_URL`, compose default `http://localhost:8082`, field **draw.io editor** on the MCP tools page) before the model and the tool card see them. `New-OfflineBundle.ps1` also saves `dist/drawio.tar.gz` (`-DrawioEditorImage`). |
-| 2026-11-22 | Ask **PDF documents** source: new **Split into documents** option (`split` = `off` / `chapters` / `pages`, `split_level`, `split_pages`) makes one document per PDF bookmark (chapter) or every N pages, so answers can use more parts of a big manual (an answer takes at most 2 sections per document). Titles `<book>: <chapter> (part n of m, pp. a-b)`, ids `<file>@p<first page>`, page numbers and **Open PDF, page N** unchanged. **Max pages per file** default 2000 -> 10000; raising it reads only the new pages (cache key no longer includes it). Junk PDF titles ("untitled") fall back to the file name. Number options can set `max` in `source.yaml`. Tests `ask/tests/test_pdf_split.py`. |
+| 2026-11-22 | Ask **PDF documents** source: new **Split into documents** option (`split` = `off` / `chapters` / `pages`, `split_level`, `split_pages`) makes one document per PDF bookmark (chapter) or every N pages, so answers can use more parts of a big manual (an answer takes at most 2 sections per document). Titles `<book>: <chapter> (part n of m, pp. a-b)`, ids `<file>@p<first page>`, page numbers and **Open PDF, page N** unchanged. **Max pages per file** default 2000 -> 10000; raising it reads only the new pages (cache key no longer includes it). Junk PDF titles ("untitled") fall back to the file name. Number options can set `max` in the source's options. Tests `ask/tests/test_pdf_split.py`. |
 | 2026-11-22 | Ask upload limit (`ASK_UPLOAD_MAX_MB`) default raised from 50 MB to **200 MB** for spreadsheet, PDF and API spec uploads (`ask/app/main.py`). Set the variable in `.env` to use another size. |
 | 2026-11-22 | **Ask uses the draw.io MCP container** as a tools source: new `ask/app/mcp_http.py` (MCP Streamable HTTP client: session id, SSE or JSON answers, session restart after a 404, tools list cache). Setting `mcp_http_servers` / `ASK_MCP_HTTP_SERVERS` (`name = url` per line, optional headers), edited on the MCP tools page (card **MCP servers over HTTP**, HTTP badge on the server card); compose sets `drawio=http://drawio-mcp:3001/mcp` for `vco-ask`. HTTP servers merge with the host agent's in `mcp.servers` / `quick_servers` / `call` / `reload`, so they show in the Sources chips, saved and scheduled prompts. Links in an MCP tool result are shown on its card (**Open in draw.io** for diagrams.net links); embedded text resources are read, HTML (MCP App) pages left out. Tests `ask/tests/test_mcp_http.py` with `ask/scripts/fake_mcp_http.py`. |
 | 2026-11-22 | **draw.io MCP server** as a third container: `drawio-mcp` service in `docker-compose.yml` (`jgraph/drawio-mcp`, `127.0.0.1:3001`, `DRAWIO_MCP_IMAGE`, `DRAWIO_MCP_PORT`, restart unless-stopped). `New-OfflineBundle.ps1` pulls and saves it (`-SkipDrawio`, `-DrawioImage`). Ask can't call it yet (host agent runs stdio MCP servers only). |

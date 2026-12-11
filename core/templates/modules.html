@@ -10,13 +10,42 @@
   </div>
 </div>
 {% if msg %}<div class="alert {{ 'alert-success' if ok else 'alert-danger' }} span-all" role="status">{{ msg }}</div>{% endif %}
+{% if pending_restart %}<div class="alert alert-warning span-all" role="status">Module changes are saved. <button type="button" class="btn btn-primary" data-mod-action="/modules/restart">Restart to load</button> <span class="subtle">The app stops and Docker starts it again (about 10 seconds).</span></div>{% endif %}
+{% for r in inbox_results %}<div class="alert {{ 'alert-success' if r.ok else 'alert-danger' }} span-all">Inbox: {{ r.zip }}: {{ ('installed ' ~ r.id ~ ' ' ~ r.version ~ ' (' ~ r.trust_label ~ ')') if r.ok else r.error }}</div>{% endfor %}
 {% if auth %}<div class="token-row modules-token"><label for="modules-token">API token</label><input type="password" id="modules-token" autocomplete="off" placeholder="Required to switch, move or run modules: the token from .env (VCO_API_TOKEN_...)"></div>{% endif %}
+<section class="card span-all module-install" id="install">
+  <div class="card-header">Add or update a module</div>
+  <div class="card-block">
+    <p class="subtle">A module is a zip with a <code>module.yaml</code> or <code>module.json</code> (see <a href="/about#modules">docs/modules</a>). Platform API {{ platform_api }} · this computer: {{ host_os }} · unsigned modules: <strong>{{ policy }}</strong> (<code>unsigned_modules</code> in config.yaml: allow, data-only or deny) · trusted keys in <code>config/trusted-keys/</code>.</p>
+    <div class="install-row">
+      <input type="file" id="module-zip" accept=".zip,application/zip" aria-label="Module zip">
+      <button type="button" class="btn btn-primary" id="module-install">Install</button>
+      {% if catalog.catalog %}<a class="btn btn-outline" href="/modules?catalog=1#catalog">Browse the catalog</a>{% endif %}
+    </div>
+    <p class="subtle">Or drop zips into <code>{{ inbox_dir }}</code> (./modules-installed/inbox/observability on the computer); they install at the next start. Installed modules live in <code>{{ installed_dir }}</code>, and the last {{ 3 }} versions are kept for rollback.</p>
+    <div id="install-result" role="status"></div>
+    {% if catalog['items'] is not none %}
+    <h3 id="catalog">Catalog{% if catalog.name %}: {{ catalog.name }}{% endif %}</h3>
+    {% if catalog.error %}<div class="alert alert-warning">Could not read the catalog {{ catalog.catalog }}: {{ catalog.error }}</div>{% endif %}
+    {% if catalog['items'] %}<div class="table-wrap"><table class="datagrid">
+      <thead><tr><th>Module</th><th>Version</th><th>Author</th><th>License</th><th>Runs code</th><th>Signed</th><th></th></tr></thead>
+      <tbody>{% for c in catalog['items'] %}<tr><td><strong>{{ c.name }}</strong> <span class="subtle">{{ c.id }}</span><br><span class="subtle">{{ c.description }}</span></td>
+        <td>{{ c.version }}{% if c.installed %}<br><span class="subtle">installed {{ c.installed }}</span>{% endif %}</td><td>{{ c.author }}</td><td>{{ c.license }}</td>
+        <td>{{ 'yes' if c.runs_code else 'no' }}</td><td>{{ 'yes' if c.signed else 'no' }}</td>
+        <td>{% if not c.installed or c.update %}<button type="button" class="btn btn-outline" data-mod-action="/modules/catalog/{{ c.id }}">{{ 'Update' if c.update else 'Install' }}</button>{% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div>{% elif not catalog.error %}<p class="subtle">The catalog has no Observability modules.</p>{% endif %}
+    {% endif %}
+  </div>
+</section>
 {% for m in modules %}
 <section class="card span-all module-card {{ 'is-off' if not m.enabled }}" id="{{ m.name }}">
   <div class="card-header module-head">
     <div>
-      {{ m.name }} <span class="badge">v{{ m.version }}</span>
+      {{ m.title }} {% if m.title != m.name %}<span class="subtle mod-id">{{ m.name }}</span>{% endif %} <span class="badge">v{{ m.version }}</span>
       {% for l in m.languages %}<span class="badge badge-info">{{ l }}</span>{% endfor %}
+      <span class="badge" title="Where this module comes from">{{ {'built-in': 'built in', 'extra': 'extra-modules folder', 'installed': 'installed'}[m.origin] }}</span>
+      {% if m.trust and m.origin != 'built-in' %}<span class="badge {{ 'badge-success' if m.trust.signed else ('badge-danger' if not m.trust.intact else '') }}" title="Hash list and signature">{{ m.trust.label() }}</span>{% endif %}
+      {% if m.runs_code %}<span class="badge badge-warning" title="This module runs Python or PowerShell code inside the container">runs code</span>{% endif %}
       {% if not m.enabled %}<span class="badge">off</span>{% elif m.problems %}<span class="badge badge-danger">unavailable</span>{% else %}<span class="badge badge-success">on</span>{% endif %}
     </div>
     <div class="module-actions">
@@ -35,6 +64,13 @@
   </div>
   <div class="card-block">
     <p class="subtle">{{ m.description }}</p>
+    {% if m.info %}<p class="subtle mod-meta">{% if m.info.author %}By {{ m.info.author }} · {% endif %}{% if m.info.license %}{{ m.info.license }} license · {% endif %}platform {{ m.info.platform }}{% if m.info.os %} · {{ m.info.os|join(' / ') }} only{% endif %}{% for k, v in m.info.permissions.items() %} · {{ k }}: {{ v|join(', ') if v is iterable and v is not string else v }}{% endfor %}</p>
+    {% for w in m.info.warnings %}<p class="subtle">Note: {{ w }}</p>{% endfor %}{% endif %}
+    {% if m.origin == 'installed' %}<div class="install-row">{% set vs = versions.get(m.name, []) %}
+      {% if vs|length > 1 %}<label>Version <select class="mod-version" data-module="{{ m.name }}">{% for v in vs %}<option {{ 'selected' if v == m.version }}>{{ v }}</option>{% endfor %}</select></label>
+      <button type="button" class="btn btn-outline" data-mod-action="/modules/{{ m.name }}/version/rollback">Roll back</button>{% endif %}
+      <button type="button" class="btn btn-outline btn-danger" data-mod-action="/modules/{{ m.name }}/version/remove" data-confirm="Remove {{ m.title }} and all its installed versions? Its data in SQLite stays.">Remove</button>
+    </div>{% endif %}
     {% for p in m.problems %}<div class="alert alert-danger">{{ p }}</div>{% endfor %}
     {% if m.collectors %}
     <h3>Collectors</h3>
@@ -82,6 +118,37 @@
       f.addEventListener("submit", function () {
         var c = f.querySelector(".token-copy");
         if (c && t) { c.value = t.value; try { sessionStorage.setItem("vco.modules.token", t.value); } catch (e) {} }
+      });
+    });
+    // Install, update, roll back, remove and restart: JSON calls with the token in X-API-Key.
+    function tok() { if (t) { try { sessionStorage.setItem("vco.modules.token", t.value); } catch (e) {} } return t ? t.value : ""; }
+    var out = document.getElementById("install-result");
+    function show(ok, text) { if (out) { out.className = "alert " + (ok ? "alert-success" : "alert-danger"); out.textContent = text; out.scrollIntoView({block: "nearest"}); } }
+    async function call(url, body, ctype) {
+      var r = await fetch(url, {method: "POST", headers: Object.assign({"X-API-Key": tok()}, ctype ? {"Content-Type": ctype} : {}), body: body || null});
+      var d = {}; try { d = await r.json(); } catch (e) {}
+      if (!r.ok) throw new Error(d.detail || ("HTTP " + r.status));
+      return d;
+    }
+    function done(d) {
+      if (d.restarting) { show(true, "Restarting… this page reloads in a few seconds."); var n = 0; var poll = setInterval(function () { n++; fetch("/api/health").then(function (r) { if (r.ok && n > 2) { clearInterval(poll); location.replace("/modules"); } }).catch(function () {}); }, 2000); return; }
+      location.replace("/modules?msg=" + encodeURIComponent((d.id || "") + " " + (d.version || "") + ": " + (d.action || "installed") + (d.trust_label ? " (" + d.trust_label + ")" : "") + ". Restart to load it.") + "&ok=1");
+    }
+    var btn = document.getElementById("module-install"), file = document.getElementById("module-zip");
+    if (btn) btn.addEventListener("click", function () {
+      if (!file.files.length) { show(false, "Pick a module zip first."); return; }
+      var f = file.files[0];
+      call("/modules/install?filename=" + encodeURIComponent(f.name), f, "application/zip").then(done).catch(function (e) { show(false, e.message); });
+    });
+    document.querySelectorAll("[data-mod-action]").forEach(function (b) {
+      b.addEventListener("click", async function () {
+        if (b.dataset.confirm && !(window.vcoConfirm ? await vcoConfirm(b.dataset.confirm) : true)) return;
+        call(b.dataset.modAction).then(done).catch(function (e) { show(false, e.message); });
+      });
+    });
+    document.querySelectorAll("select.mod-version").forEach(function (sel) {
+      sel.addEventListener("change", function () {
+        call("/modules/" + sel.dataset.module + "/version/activate?version=" + encodeURIComponent(sel.value)).then(done).catch(function (e) { show(false, e.message); });
       });
     });
     // While collectors run in the background, refresh to show the result.

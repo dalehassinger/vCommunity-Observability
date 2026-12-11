@@ -1,0 +1,28 @@
+# Example of a delivery channel written as a script (the contract every community delivery
+# module follows). Off until you switch it on (Modules page). Each scheduled prompt that
+# ticks "Markdown file" writes its answer to data/delivered/<date> <schedule>.md.
+#
+# Contract: Ask runs `entry` (Python or PowerShell) with the answer as JSON in ASK_DELIVERY
+#   {title, subject, text, markdown, html, link, schedule, status, model, error}
+# and this module's settings in ASK_DELIVERY_SETTINGS. The script prints one line (or
+# {"result": "..."}) and exits 0 when it delivered; a non-zero exit is shown as "not sent".
+id: delivery-markdown-file
+name: Markdown file delivery (example)
+version: 1.0.0
+platform: ">=2.0 <3"
+app: ask
+author: Dale Hassinger
+license: MIT
+enabled_by_default: false
+description: Example script channel for scheduled prompts. Writes each answer to a Markdown file in Ask's data/delivered folder.
+runtime:
+  python: {}
+permissions:
+  files: [data/delivered]
+provides:
+  delivery:
+    - name: markdown-file
+      title: Markdown file
+      entry: deliver.py
+      timeout_seconds: 30
+      hint: Writes the answer to data/delivered/ (example of a delivery module)

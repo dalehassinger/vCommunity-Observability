@@ -64,6 +64,8 @@ class Reports:
         self.templates = templates      # Jinja2 environment
         self.shared = Path(shared)      # app.css and vendor/ (from the first container)
         self.static = Path(static)      # charts.js, report.js
+        # The report template in use (a reports module, see modules.py), or None = report.html.
+        self.template_for: Any = None
 
     # -- files ------------------------------------------------------------------
     def path(self, rid: str) -> Path | None:
@@ -161,9 +163,18 @@ class Reports:
 
     def create(self, res: dict[str, Any], question: str, summary: str, model: str, chat_id: str = "") -> dict[str, Any]:
         v = self.view(res, question, summary, model)
-        html = self.templates.get_template("report.html").render(
+        env, name, css_file = self.templates, "report.html", self.static / "report.css"
+        t = self.template_for() if self.template_for else None
+        if t:
+            # A reports module: its templates/ folder first, so its template can extend or include
+            # Ask's own (report.html); it gets exactly the same data as the standard one.
+            from jinja2 import ChoiceLoader, FileSystemLoader
+            env = self.templates.overlay(loader=ChoiceLoader([FileSystemLoader(str(t["folder"])), self.templates.loader]))
+            name, css_file = t["template"], t.get("css") or css_file
+        v["template"] = t["key"] if t else "standard"
+        html = env.get_template(name).render(
             r=v, data={"kpis": v["kpis"], "panels": v["panels"], "summary": v["summary"]},
-            css=self._asset(self.shared / "app.css"), report_css=self._asset(self.static / "report.css"),
+            css=self._asset(self.shared / "app.css"), report_css=self._asset(Path(css_file)),
             echarts=self._asset(self.shared / "vendor" / "echarts" / "echarts.min.js"),
             marked=self._asset(self.shared / "vendor" / "marked" / "marked.umd.js"),
             purify=self._asset(self.shared / "vendor" / "dompurify" / "purify.min.js"),
@@ -172,7 +183,8 @@ class Reports:
         rid = secrets.token_hex(6)
         (self.folder / f"{rid}.html").write_text(html, encoding="utf-8")
         meta = {"id": rid, "title": v["title"], "kind": v["kind"], "source": v["source"], "question": question,
-                "panels": len(v["panels"]) + len(v["kpis"]), "created": time.time(), "chat_id": chat_id, "model": model}
+                "panels": len(v["panels"]) + len(v["kpis"]), "created": time.time(), "chat_id": chat_id, "model": model,
+                "template": v["template"]}
         (self.folder / f"{rid}.json").write_text(json.dumps(meta), encoding="utf-8")
         return meta
 

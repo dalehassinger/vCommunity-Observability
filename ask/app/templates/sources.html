@@ -232,7 +232,7 @@
     if (e.dataTransfer.files.length) upload(box.dataset.upload, inp && inp.multiple ? e.dataTransfer.files : [e.dataTransfer.files[0]]);
   });
 
-  // Editor dialog: fields come from the plug-in's source.yaml options.
+  // Editor dialog: fields come from the source module's options.
   var dlg = document.getElementById('editor');
   var fName = document.getElementById('f-name'), fTitle = document.getElementById('f-title'),
       fPlugin = document.getElementById('f-plugin'), fOpts = document.getElementById('f-options'),

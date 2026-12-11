@@ -133,6 +133,7 @@ a.btn:hover { text-decoration: none; }
 .badge-info { background: var(--info-bg); color: var(--primary); }
 .badge-success { background: var(--ok-bg); color: var(--ok); }
 .badge-danger { background: var(--crit-bg); color: var(--crit); }
+.badge-warning { background: var(--warn-bg); color: var(--warn); }
 .label { display: inline-block; min-width: 36px; text-align: center; font-weight: 600; font-size: 12px; padding: 1px 8px; border-radius: 3px; }
 .label-ok { background: var(--ok-bg); color: var(--ok); }
 .label-warn { background: var(--warn-bg); color: var(--warn); }
@@ -145,6 +146,7 @@ a.btn:hover { text-decoration: none; }
 .alert { padding: 10px 14px; border-radius: 3px; margin-bottom: 12px; font-size: 13px; border-left: 4px solid; }
 .alert-danger { background: var(--crit-bg); border-color: var(--crit); }
 .alert-success { background: var(--ok-bg); border-color: var(--ok); }
+.alert-warning { background: var(--warn-bg); border-color: var(--warn); }
 .text-danger { color: var(--crit); }
 
 /* Cards and grid */
@@ -326,3 +328,8 @@ label.switch { position: relative; }
    tables that the browser lays out and paints only when they scroll near the screen. */
 .widget-more { margin: 10px 0 0; font-size: 12px; }
 .table-wrap.long { content-visibility: auto; contain-intrinsic-size: auto 900px; }
+
+/* Modules page: install row, module id and details (core/templates/modules.html, Ask modules.html) */
+.install-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.mod-id { font-size: 12px; font-weight: 400; }
+.mod-meta { font-size: 12px; }

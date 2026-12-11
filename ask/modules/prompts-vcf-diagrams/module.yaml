@@ -1,0 +1,15 @@
+# Prompt pack: VCF design diagrams with the draw.io tools and your shape library. Its prompts
+# are added to Saved prompts once, tagged "module" (delete or change them freely; they are
+# not added again). Prompts use {Name=default} variables, asked for when you run them.
+id: prompts-vcf-diagrams
+name: VCF diagram prompts
+version: 1.0.0
+platform: ">=2.0 <3"
+app: ask
+requires: {tools-drawio: ">=1.0"}
+author: Dale Hassinger
+license: MIT
+description: Saved prompts that draw VMware Cloud Foundation designs with draw.io and your shape library.
+provides:
+  prompts:
+    - file: prompts.json

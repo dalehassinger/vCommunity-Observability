@@ -52,6 +52,7 @@ $uid       = (& id -u).Trim()
 if ($Uninstall) {
     Remove-Item -LiteralPath $plistPath -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $appDir 'ask-host-agent.py') -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $appDir 'modules') -Recurse -ErrorAction SilentlyContinue
     Write-Host "Removed the Ask host agent. The token is still in $tokenFile."
     return
 }
@@ -65,6 +66,13 @@ New-Item -ItemType Directory -Force -Path $appDir, $tokenDir, (Split-Path $plist
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ask-host-agent.py') -Destination $appDir -Force
 # The Apple Reminders MCP server goes next to it: the agent (a LaunchAgent) may not read ~/Documents.
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'apple-mcp.py') -Destination $appDir -Force
+# Tools modules (stdio MCP servers that run here): built-in ask/modules plus modules installed on
+# Ask's Modules page, copied next to the agent for the same reason. Run this installer again
+# after installing or updating a tools module.
+$repo = Split-Path (Split-Path $PSScriptRoot)
+& $python (Join-Path $appDir 'ask-host-agent.py') --copy-modules (Join-Path $appDir 'modules') `
+    --modules-dir (Join-Path $repo 'ask/modules') --modules-dir (Join-Path $repo 'modules-installed/ask')
+if ($LASTEXITCODE -ne 0) { Write-Warning 'Copying the tools modules failed; the MCP tools page may miss some servers.' }
 
 if (-not (Test-Path $tokenFile)) {
     $bytes = [byte[]]::new(32)

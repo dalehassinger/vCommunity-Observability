@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,11 @@ from .config import Config, load_config
 from .connections import LABELS, as_bool, fields_for, test_connection
 from . import control, perfstat
 from . import export_schedule as xs
+from .modkit import PLATFORM_API
+from .modkit import catalog as modkit_catalog
+from .modkit import install as modkit_install
+from .modkit import manifest as modkit_manifest
+from .modkit import versions as modkit_versions
 from .modules import Module, discover
 from .runner import run_collector, run_export
 from .services import ServiceManager
@@ -111,7 +117,21 @@ class Core:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.storage = Storage(cfg.data_dir)
-        self.modules: dict[str, Module] = discover(cfg.modules_dirs, cfg.modules)
+        # Zips dropped into the inbox are installed before the modules load.
+        self.inbox_results: list[dict] = []
+        self.pending_restart = False
+        if cfg.inbox_dir and cfg.installed_dir:
+            try:
+                self.inbox_results = modkit_install.process_inbox(
+                    cfg.inbox_dir, cfg.installed_dir, app="observability", policy=cfg.unsigned_policy,
+                    keys_dir=cfg.trusted_keys_dir)
+                for row in self.inbox_results:
+                    (log.info if row["ok"] else log.error)("inbox %s: %s", row["zip"], row.get("error") or "installed")
+            except OSError as e:
+                log.error("module inbox %s: %s", cfg.inbox_dir, e)
+        self.modules: dict[str, Module] = discover(
+            cfg.modules_dirs, cfg.modules, installed=cfg.installed_dir, keys_dir=cfg.trusted_keys_dir,
+            policy=cfg.unsigned_policy)
         self.scheduler = BackgroundScheduler(timezone="UTC")
         self.services = ServiceManager(cfg, self.modules)
         # Extra numbers for the Performance dashboard, added by module web extensions
@@ -429,7 +449,7 @@ def create_app(cfg: Config | None = None, start_scheduler: bool = True) -> FastA
     # -- core API -------------------------------------------------------------
     @app.get("/api/core/health", tags=["core"])
     def health() -> dict[str, Any]:
-        return {"status": "ok", "version": CORE_VERSION, "core_api": CORE_API, "time": utcnow()}
+        return {"status": "ok", "version": CORE_VERSION, "core_api": CORE_API, "platform_api": PLATFORM_API, "time": utcnow()}
 
     @app.get("/api/core/modules", tags=["core"], dependencies=[Depends(require_token)])
     def list_modules() -> dict[str, Any]:
@@ -437,8 +457,12 @@ def create_app(cfg: Config | None = None, start_scheduler: bool = True) -> FastA
         items = []
         for m in core.modules.values():
             items.append({
-                "name": m.name, "version": m.version, "enabled": m.enabled,
+                "name": m.name, "title": m.title, "version": m.version, "enabled": m.enabled,
                 "available": m.available, "problems": m.problems, "languages": m.languages,
+                "origin": m.origin, "trust": m.trust.status if m.trust else "", "runs_code": m.runs_code,
+                "license": m.info.license if m.info else "", "author": m.info.author if m.info else "",
+                "os": m.info.os if m.info else [], "platform": m.info.platform if m.info else "",
+                "permissions": m.info.permissions if m.info else {},
                 "endpoints": [f"/api/{m.name}{r['path']}" for r in m.api],
                 "collectors": [
                     {"name": c.name, "language": c.language, "interval_minutes": c.interval_minutes,
@@ -446,7 +470,7 @@ def create_app(cfg: Config | None = None, start_scheduler: bool = True) -> FastA
                     for c in m.collectors
                 ],
             })
-        return {"count": len(items), "items": items}
+        return {"count": len(items), "platform_api": PLATFORM_API, "restart_needed": core.pending_restart, "items": items}
 
     # -- performance -------------------------------------------------------------
     # There is one Performance dashboard for both containers, on vCommunity Ask (it also has
@@ -1179,6 +1203,12 @@ def create_app(cfg: Config | None = None, start_scheduler: bool = True) -> FastA
             "services": {(x["module"], x["name"]): x for x in core.services.statuses()},
             "running_mods": {m for m, _ in core.running}, "msg": request.query_params.get("msg"),
             "ok": request.query_params.get("ok") != "0",
+            "platform_api": PLATFORM_API, "host_os": modkit_manifest.host_os(), "policy": core.cfg.unsigned_policy,
+            "installed_dir": core.cfg.installed_dir, "inbox_dir": core.cfg.inbox_dir,
+            "inbox_results": core.inbox_results, "pending_restart": core.pending_restart,
+            "versions": {m.name: modkit_install.versions_of(core.cfg.installed_dir, m.name)
+                         for m in core.modules.values() if m.origin == "installed" and core.cfg.installed_dir},
+            "catalog": catalog_view() if request.query_params.get("catalog") else {"catalog": core.cfg.catalog, "items": None},
         })
 
     NO_TOKEN = "Not changed: enter a valid API token (the one in .env) at the top of this page."
@@ -1215,6 +1245,125 @@ def create_app(cfg: Config | None = None, start_scheduler: bool = True) -> FastA
             return modules_redirect(NO_TOKEN, False, mod.name)
         core.set_enabled(mod, not mod.enabled)
         return RedirectResponse(f"/modules#{mod.name}", status_code=303)
+
+    # -- installing, updating and removing modules (core/modkit) --------------------
+    # The zip is sent as the raw request body (no multipart parser needed) with the token
+    # in X-API-Key. Routes and pages of a module are built at start, so a change takes
+    # effect after "Restart to load": the process exits and Docker starts it again
+    # (restart: unless-stopped in docker-compose.yml).
+    def installed_dir() -> Path:
+        if not core.cfg.installed_dir:
+            raise HTTPException(400, "No installed-modules folder is set (modules_installed in config.yaml)")
+        return core.cfg.installed_dir
+
+    def install_kw() -> dict[str, Any]:
+        return {"app": "observability", "policy": core.cfg.unsigned_policy, "keys_dir": core.cfg.trusted_keys_dir}
+
+    def change_ok(request: Request) -> None:
+        refuse_cross_site(request)
+        if not admin_ok(header_token(request)):
+            raise HTTPException(401, NO_TOKEN)
+
+    def install_body(data: bytes, filename: str) -> dict[str, Any]:
+        import tempfile
+        if not data:
+            raise HTTPException(400, "No file was sent")
+        with tempfile.TemporaryDirectory() as tmp:
+            z = Path(tmp) / (re.sub(r"[^\w.-]", "_", filename or "module.zip") or "module.zip")
+            z.write_bytes(data)
+            try:
+                res = modkit_install.install_zip(z, installed_dir(), **install_kw())
+            except (modkit_install.InstallError, ValueError, OSError) as e:
+                raise HTTPException(400, str(e))
+        core.pending_restart = True
+        return {**res.as_dict(), "restart_needed": True}
+
+    @app.post("/api/core/modules/install", tags=["core"], dependencies=[Depends(require_token)])
+    async def api_install(request: Request, filename: str = "module.zip") -> dict[str, Any]:
+        """Install or update a module: the body is the module zip. Checked against the hash
+        list, the signature and the site policy (unsigned_modules). Restart to load it."""
+        return install_body(await request.body(), filename)
+
+    @app.post("/modules/install", include_in_schema=False)
+    async def ui_install(request: Request, filename: str = "module.zip") -> dict[str, Any]:
+        change_ok(request)
+        return install_body(await request.body(), filename)
+
+    def version_action(module: str, action: str, version: str = "") -> dict[str, Any]:
+        base = installed_dir()
+        try:
+            if action == "rollback":
+                version = modkit_install.rollback(base, module)
+            elif action == "activate":
+                modkit_install.activate(base, module, version)
+            elif action == "remove":
+                modkit_install.remove(base, module)
+            else:
+                raise HTTPException(404, "Unknown action")
+        except modkit_install.InstallError as e:
+            raise HTTPException(400, str(e))
+        core.pending_restart = True
+        return {"id": module, "action": action, "version": version, "restart_needed": True}
+
+    @app.post("/api/core/modules/{module}/{action}", tags=["core"], dependencies=[Depends(require_token)])
+    def api_version_action(module: str, action: str, version: str = "") -> dict[str, Any]:
+        """rollback (to the previous installed version), activate?version=x.y.z, or remove
+        (an installed module; built-in modules can only be switched off)."""
+        return version_action(module, action, version)
+
+    @app.post("/modules/{module}/version/{action}", include_in_schema=False)
+    def ui_version_action(module: str, action: str, request: Request, version: str = "") -> dict[str, Any]:
+        change_ok(request)
+        return version_action(module, action, version)
+
+    @app.get("/api/core/catalog", tags=["core"], dependencies=[Depends(require_token)])
+    def api_catalog() -> dict[str, Any]:
+        """The newest version of each Observability module in the catalog (module_catalog)."""
+        return catalog_view()
+
+    def catalog_view() -> dict[str, Any]:
+        if not core.cfg.catalog:
+            return {"catalog": "", "items": [], "error": ""}
+        try:
+            data = modkit_catalog.read(core.cfg.catalog)
+        except Exception as e:  # missing file, no network at a dark site, bad JSON
+            return {"catalog": core.cfg.catalog, "items": [], "error": str(e)}
+        items = []
+        for m in modkit_catalog.latest(data, "observability"):
+            have = core.modules.get(m["id"])
+            items.append({**m, "installed": have.version if have else "",
+                          "update": bool(have and modkit_versions.parse(m["version"]) > modkit_versions.parse(have.version))})
+        return {"catalog": core.cfg.catalog, "name": data.get("name", ""), "items": items, "error": ""}
+
+    @app.post("/modules/catalog/{module}", include_in_schema=False)
+    def ui_catalog_install(module: str, request: Request) -> dict[str, Any]:
+        change_ok(request)
+        try:
+            res = modkit_catalog.install_from_catalog(core.cfg.catalog, module, installed_dir(), **install_kw())
+        except (modkit_install.InstallError, ValueError, OSError) as e:
+            raise HTTPException(400, str(e))
+        core.pending_restart = True
+        return {**res.as_dict(), "restart_needed": True}
+
+    def restart_later() -> None:
+        import signal
+        def bye():
+            time.sleep(1.0)
+            log.warning("restarting to load module changes")
+            os.kill(os.getpid(), signal.SIGTERM)
+        threading.Thread(target=bye, daemon=True).start()
+
+    @app.post("/api/core/restart", tags=["core"], dependencies=[Depends(require_token)])
+    def api_restart() -> dict[str, Any]:
+        """Stop the app so Docker starts it again and it loads installed or removed modules."""
+        restart_later()
+        return {"restarting": True}
+
+    @app.post("/modules/restart", include_in_schema=False)
+    def ui_restart(request: Request) -> dict[str, Any]:
+        change_ok(request)
+        restart_later()
+        return {"restarting": True}
 
     # -- module web extensions (module.yaml `web:`) ------------------------------
     # A module that needs more than read-only queries (search boxes, forms, live data)

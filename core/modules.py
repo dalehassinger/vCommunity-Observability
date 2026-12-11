@@ -1,8 +1,15 @@
-"""Discover and validate add-on modules.
+"""Discover and validate Observability modules.
 
-A module is a folder containing module.yaml. The manifest is language-neutral:
-collectors are .py or .ps1 scripts, and API routes and dashboards are declared
-as data so most modules need no web code at all.
+A module is a folder with module.yaml or module.json (the shared format in core/modkit,
+see docs/modules/). The manifest is language-neutral: collectors are .py or .ps1 scripts,
+and API routes and dashboards are declared as data so most modules need no web code.
+
+Modules come from three places, later ones winning for the same id:
+  built-in    /app/modules in the image (the repo's modules/ folder)
+  extra       /modules (./extra-modules), dropped in by hand, as before
+  installed   the active version of each zip installed on the Modules page
+              (./modules-installed/observability), checked against its hash list and
+              signature at every start
 """
 
 from __future__ import annotations
@@ -14,9 +21,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
 
-from . import CORE_API
+from .modkit import manifest as modkit_manifest
+from .modkit import install as modkit_install
+from .modkit import trust as modkit_trust
 
 log = logging.getLogger("vco.modules")
 
@@ -68,6 +76,18 @@ class Module:
     enabled: bool = True
     settings: dict[str, Any] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
+    # From the shared manifest (core/modkit): display name, app, os, license, permissions...
+    info: modkit_manifest.ModuleInfo | None = None
+    origin: str = "built-in"          # built-in | extra | installed
+    trust: modkit_trust.TrustReport | None = None
+
+    @property
+    def title(self) -> str:
+        return self.info.name if self.info else self.name
+
+    @property
+    def runs_code(self) -> bool:
+        return self.info.runs_code if self.info else True
 
     @property
     def available(self) -> bool:
@@ -108,14 +128,15 @@ def _check_sql(sql: str, where: str) -> None:
 
 def parse_manifest(folder: Path) -> Module:
     folder = folder.resolve()
-    data = yaml.safe_load((folder / "module.yaml").read_text()) or {}
-    name = data.get("name", "")
-    if not SLUG.match(name):
-        raise ManifestError(f"name '{name}' must be lowercase letters, digits and dashes")
-    if data.get("core_api") != CORE_API:
-        raise ManifestError(
-            f"written for core_api {data.get('core_api')}, this core provides {CORE_API}"
-        )
+    try:
+        info = modkit_manifest.load(folder, default_app="observability")
+    except modkit_manifest.ManifestError as e:
+        raise ManifestError(str(e)) from None
+    if not info.for_app("observability"):
+        raise ManifestError(f"made for the {info.app} app")
+    # Parts live under provides: (older manifests had them at the top level).
+    data = info.provides
+    name = info.id
 
     tables: dict[str, dict[str, Any]] = {}
     for tname, tdef in (data.get("tables") or {}).items():
@@ -225,10 +246,10 @@ def parse_manifest(folder: Path) -> Module:
 
     return Module(
         name=name,
-        version=str(data.get("version", "0.0.0")),
-        description=data.get("description", ""),
+        version=info.version,
+        description=info.description,
         path=folder,
-        manifest=data,
+        manifest=info.raw,
         collectors=collectors,
         tables=tables,
         api=api,
@@ -236,30 +257,59 @@ def parse_manifest(folder: Path) -> Module:
         exports=exports,
         services=services,
         web=web,
-        enabled=bool(data.get("enabled_by_default", True)),
+        enabled=info.enabled_by_default,
+        info=info,
     )
 
 
-def discover(dirs: list[Path], overrides: dict[str, dict[str, Any]]) -> dict[str, Module]:
+def module_folders(base: Path) -> list[Path]:
+    return sorted({m.parent for n in modkit_manifest.MANIFEST_NAMES for m in base.glob(f"*/{n}")})
+
+
+def discover(dirs: list[Path], overrides: dict[str, dict[str, Any]], *, installed: Path | None = None,
+             keys_dir: Path | None = None, policy: str = "allow") -> dict[str, Module]:
+    """Built-in and extra folders first (dirs, in order), then installed zips."""
     found: dict[str, Module] = {}
-    for base in dirs:
-        if not base.is_dir():
+    sources: list[tuple[Path, str]] = []
+    for i, base in enumerate(dirs):
+        if base.is_dir():
+            origin = "built-in" if i == 0 else "extra"
+            sources += [(f, origin) for f in module_folders(base)]
+    if installed is not None:
+        sources += [(f, "installed") for f in modkit_install.active_folders(installed)]
+    host = modkit_manifest.host_os()
+    for folder, origin in sources:
+        try:
+            mod = parse_manifest(folder)
+        except Exception as exc:  # a broken module must not stop the others
+            log.error("skipping module in %s: %s", folder, exc)
             continue
-        for manifest in sorted(base.glob("*/module.yaml")):
-            try:
-                mod = parse_manifest(manifest.parent)
-            except Exception as exc:  # a broken module must not stop the others
-                log.error("skipping module in %s: %s", manifest.parent, exc)
-                continue
-            if mod.name in found:
-                # Later folders (e.g. the mounted /modules volume) override
-                # built-in copies, which is how a patched module is dropped in.
-                log.info("module %s overridden by %s", mod.name, manifest.parent)
-            override = overrides.get(mod.name) or {}
-            if "enabled" in override:
-                mod.enabled = bool(override["enabled"])
-            mod.settings = override.get("settings") or {}
-            if "powershell" in mod.languages + [e.language for e in mod.exports] and not shutil.which("pwsh"):
-                mod.problems.append("PowerShell (pwsh) is not installed; use the core-pwsh image")
-            found[mod.name] = mod
+        mod.origin = origin
+        if origin == "installed":
+            mod.trust = modkit_trust.check(folder, keys_dir)
+            ok, why = modkit_trust.allowed(mod.trust, mod.runs_code, policy)
+            if not ok:
+                log.error("not loading %s %s: %s", mod.name, mod.version, why)
+                mod.problems.append(why)
+            if modkit_install.is_disabled(installed, mod.name):
+                mod.enabled = False
+        else:
+            mod.trust = modkit_trust.TrustReport("built-in" if origin == "built-in" else "unsigned")
+        mod.problems += modkit_manifest.problems_here(mod.info, "observability", os_name=host) if mod.info else []
+        if mod.name in found:
+            # Later folders (the mounted /modules volume, then installed zips) override
+            # built-in copies, which is how a patched module is dropped in.
+            log.info("module %s overridden by %s", mod.name, folder)
+        override = overrides.get(mod.name) or {}
+        if "enabled" in override:
+            mod.enabled = bool(override["enabled"])
+        defaults = {s["key"]: s.get("default") for s in (mod.info.settings if mod.info else []) if "default" in s}
+        mod.settings = {**defaults, **(override.get("settings") or {})}
+        if "powershell" in mod.languages + [e.language for e in mod.exports] and not shutil.which("pwsh"):
+            mod.problems.append("PowerShell (pwsh) is not installed; use the core-pwsh image")
+        found[mod.name] = mod
+    if found:
+        infos = {m.name: m.info for m in found.values() if m.info}
+        for mid, probs in modkit_manifest.check_requires(infos).items():
+            found[mid].problems += probs
     return found

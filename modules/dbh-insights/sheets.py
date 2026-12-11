@@ -1156,4 +1156,6 @@ if __name__ == "__main__":
     import yaml
 
     if "--tables" in sys.argv:
-        print(yaml.safe_dump({"tables": manifest_tables()}, sort_keys=False, width=200))
+        # Indented two spaces: it goes under provides: in module.yaml.
+        text = yaml.safe_dump({"tables": manifest_tables()}, sort_keys=False, width=200)
+        print("\n".join("  " + line if line else line for line in text.splitlines()))

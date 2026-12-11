@@ -1,0 +1,17 @@
+# Example report template: the standard report, always in the light theme and laid out for
+# printing (no header buttons, no shadows, tables not split across pages). Pick it on the
+# Modules page under "Report template". Templates get the same data as report.html (r, data,
+# css, report_css, echarts, ...) and may extend it: its {% block extra_head %} is for this.
+id: reports-print-light
+name: Print-friendly reports
+version: 1.0.0
+platform: ">=2.0 <3"
+app: ask
+author: Dale Hassinger
+license: MIT
+description: HTML report template that stays light and prints cleanly (for PDF and paper).
+provides:
+  reports:
+    - name: print-light
+      title: Print-friendly (light)
+      template: print-light.html
